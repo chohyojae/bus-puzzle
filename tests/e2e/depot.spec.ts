@@ -107,10 +107,12 @@ test('clearing the original route unlocks the first campaign stop and keeps its 
   const recommended = page.locator('[data-phase="parked"].suggested');
   const id = await recommended.getAttribute('data-vehicle-id');
   await recommended.locator('.vehicle-hit').click();
+  const vehicle = page.locator(`[data-vehicle-id="${id}"]`);
+  await expect(vehicle).toHaveAttribute('data-phase', 'driving');
   await page.reload();
   await waitForGame(page);
   await expect(button(page, '4단계 · 단계 선택')).toBeVisible();
-  await expect(page.locator(`[data-vehicle-id="${id}"]`)).toHaveAttribute('data-phase', 'driving');
+  await expect(vehicle).toHaveAttribute('data-phase', /^(driving|boarding|leaving)$/);
 });
 
 test('the last stop opens the final chapter after all its passengers board', async ({ page }) => {

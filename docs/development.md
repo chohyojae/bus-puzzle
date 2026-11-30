@@ -27,7 +27,7 @@ bun run build
 bun run preview --port 4173 --strictPort
 ```
 
-빌드는 클래식 라운드 검증, TypeScript·Biome 검사, Vite 빌드 순서로 진행합니다. 결과물인 `dist/`를 `http://127.0.0.1:4173/bus-puzzle/`에서 확인할 수 있습니다. 소스를 바꾼 뒤에는 다시 빌드해야 미리보기에 반영됩니다. [빌드 스크립트](../package.json) · [Vite 설정](../vite.config.ts)
+빌드는 클래식 라운드 검증, 기본 게임의 캠페인 100단계 완주 검사, TypeScript·Biome 검사, Vite 빌드 순서로 진행합니다. 결과물인 `dist/`를 `http://127.0.0.1:4173/bus-puzzle/`에서 확인할 수 있습니다. 소스를 바꾼 뒤에는 다시 빌드해야 미리보기에 반영됩니다. [빌드 스크립트](../package.json) · [Vite 설정](../vite.config.ts)
 
 ## 변경 사항에 맞는 검사
 
@@ -36,6 +36,7 @@ bun run preview --port 4173 --strictPort
 | TypeScript 타입, Biome 포맷·린트     | `bun run check`                                                                           |
 | Biome 포맷 및 자동 수정 적용         | `bun run format`                                                                          |
 | 전체 단위 테스트                     | `bun run test`                                                                            |
+| 추가 정류장 100개의 배치 및 완주     | `bun run validate:campaign`                                                               |
 | 기본 정류장의 충돌·탑승·단계별 풀이  | `bun run test tests/depot-logic.test.ts`                                                  |
 | 이어하기·되돌리기, 백업, FPS         | `bun run test tests/depot-session.test.ts tests/storage.test.ts tests/frame-rate.test.ts` |
 | 클래식 이동 규칙, 라운드 생성과 풀이 | `bun run test tests/engine.test.ts tests/content-solver.test.ts`                          |
@@ -59,6 +60,8 @@ Playwright가 4173번 포트에서 미리보기 서버를 시작합니다. 로�
 | `webkit`          | 데스크톱 Safari 프로필의 WebKit            |
 
 예를 들어 터치로 대각선 차량을 출차하는 동작만 반복하려면 `bun run test:e2e --project=mobile-chromium --grep="diagonally parked"`를 실행합니다. 브라우저 테스트는 지붕 화살표와 실제 이동 방향, 저장 직후 새로고침, 막힌 판 되돌리기, 단계 전환, 두 탭의 저장 충돌, 오프라인 백업 가져오기까지 확인합니다. 실패한 실행의 trace는 `test-results/` 아래에 남습니다. [정류장 시나리오](../tests/e2e/depot.spec.ts) · [클래식·백업 시나리오](../tests/e2e/game.spec.ts)
+
+4~103단계 정류장의 주차 배치를 수정하는 방법과 장별 목록은 [스테이지 카탈로그](stage-catalog.md)에서 확인할 수 있습니다.
 
 ## 클래식 라운드 작성
 

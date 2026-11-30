@@ -56,8 +56,8 @@ it('새 배치로 시작한 뒤에도 이전 배치의 출차 기록을 다시 �
   expect(openDepot(afterLegacyPlay)).toEqual(updated);
 });
 
-it('한 명씩 탑승하는 도중에 저장한 판을 같은 시각으로 복원한다', () => {
-  const session = newSession();
+it.each([1, 4, 53, 103])('%i단계 출차 직후 백업에서 같은 판을 복원하고 첫 수를 되돌린다', (level) => {
+  const session = newSession(level);
   const id = recommendBus(session.game);
   if (!id) throw new Error('첫 차를 찾을 수 없습니다.');
   const before = session.game;
@@ -67,7 +67,9 @@ it('한 명씩 탑승하는 도중에 저장한 판을 같은 시각으로 복�
   session.previous.push(before);
   session.moves.push({ id, at: before.elapsed });
   const saved = storeDepotRun(createEmptySave(), checkpoint(session));
-  expect(openDepot(parseBackup(exportBackup(saved)))).toEqual(session);
+  const restored = openDepot(parseBackup(exportBackup(saved)));
+  expect(restored).toEqual(session);
+  expect(undoDispatch(restored)).toEqual(newSession(level));
 });
 
 it.each([1, 2, 3] as const)(

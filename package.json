@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "validate:rounds": "bun scripts/validate-rounds.ts",
+    "validate:campaign": "bun scripts/validate-campaign.ts",
     "generate:round": "bun scripts/generate-round.ts",
     "solve:round": "bun scripts/solve-round.ts",
     "measure:content": "bun scripts/measure-content.ts",
@@ -15,7 +16,7 @@
     "format": "biome check --write .",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "build": "bun run validate:rounds && bun run check && vite build",
+    "build": "bun run validate:rounds && bun run validate:campaign && bun run check && vite build",
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {

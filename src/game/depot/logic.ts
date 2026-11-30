@@ -1,3 +1,6 @@
+import { campaign } from './campaign';
+import { planParking } from './campaign/parking';
+import { currentShapes, hitsOnExit, laneExit, roads } from './parking-geometry';
 import type { busColors } from './stages';
 
 export type DepotColor = keyof typeof busColors;
@@ -71,10 +74,6 @@ const bays = {
 export function bayGeometry(layout: DepotLayout) {
   return bays[layout];
 }
-const roads = {
-  compact: { left: 13, right: 387, top: 350, bottom: 663 },
-  promenade: { left: 16, right: 384, top: 322, bottom: 712 },
-};
 const WALK_DURATION = 0.54;
 const SIMULATION_SECONDS_PER_SECOND = 2.5;
 // Durations on the simulation clock for a 280 ms walk and 50 ms between seats in live play.
@@ -218,7 +217,8 @@ const levels: Level[] = [
     blind: true,
   },
 ];
-export const LEVEL_COUNT = levels.length;
+export const ORIGINAL_LEVEL_COUNT = levels.length;
+export const LEVEL_COUNT = ORIGINAL_LEVEL_COUNT + campaign.length;
 
 const previousPalettes: DepotColor[][] = [
   ['blue', 'yellow', 'coral'],
@@ -242,12 +242,6 @@ const previousShapes = [
   { length: 36, width: 27, capacity: 16 },
   { length: 41, width: 29, capacity: 20 },
   { length: 47, width: 30, capacity: 24 },
-];
-const currentShapes = [
-  { length: 36, width: 27, capacity: 16 },
-  { length: 39, width: 28, capacity: 24 },
-  { length: 43, width: 29, capacity: 32 },
-  { length: 47, width: 30, capacity: 48 },
 ];
 function makeCompactFleet(stage: number, version: DepotFleetVersion) {
   const shapes = version === 1 ? previousShapes : currentShapes;
@@ -349,8 +343,48 @@ const compactRounds = {
   3: [0, 1, 2].map((stage) => makeCompactFleet(stage, 3)),
   4: [0, 1, 2].map((stage) => makeCompactFleet(stage, 4)),
 };
+const campaignFleets = new Map<number, { buses: DepotBus[]; order: number[] }>();
+
+function campaignFleet(index: number) {
+  const cached = campaignFleets.get(index);
+  if (cached) return cached;
+  const design = campaign[index - ORIGINAL_LEVEL_COUNT];
+  const { bodies, order } = planParking(design);
+  const paletteSize = Math.min(10, 6 + Math.floor(design.variant / 2));
+  // Spread one of each available color across the lot before coloring the districts.
+  const accents = new Map(
+    Array.from({ length: paletteSize }, (_, color) => [
+      Math.floor(((color + 0.5) * bodies.length) / paletteSize),
+      color,
+    ]),
+  );
+  const buses = bodies.map<DepotBus>((body, i) => {
+    const band = design.stalls[i][4];
+    const base = band === undefined ? i + Math.floor(i / paletteSize) : band;
+    const color = fleetColors[((accents.get(i) ?? base) + index) % paletteSize];
+    return {
+      ...body,
+      id: `bus-${i + 1}`,
+      color,
+      blind: design.variant >= 4 && (i + index) % (design.variant >= 8 ? 2 : 4) === 0,
+      boarded: 0,
+      phase: 'parked',
+      bay: null,
+      route: [],
+      traveled: 0,
+    };
+  });
+  const fleet = { buses, order };
+  campaignFleets.set(index, fleet);
+  return fleet;
+}
+
+function compactFleet(index: number, version: DepotFleetVersion) {
+  return index < ORIGINAL_LEVEL_COUNT ? compactRounds[version][index] : campaignFleet(index);
+}
+
 function serviceOrder(index: number, layout: DepotLayout, version: DepotFleetVersion) {
-  return layout === 'compact' ? compactRounds[version][index].order : levels[index].order;
+  return layout === 'compact' ? compactFleet(index, version).order : levels[index].order;
 }
 
 type PassengerGroup = [color: DepotColor, seats: number];
@@ -391,6 +425,27 @@ function openingGroups(stage: number): PassengerGroup[] {
   ];
 }
 
+// Hold back part of a coachload for a few departures. The tail always comes
+// from that coach's own seats, and the last wave flushes all pending groups.
+function campaignPassengers(buses: DepotBus[], order: number[], variant: number) {
+  const result: DepotColor[] = [];
+  const tails = new Map<number, PassengerGroup[]>();
+  for (const [position, id] of order.entries()) {
+    const { capacity, color } = buses[id];
+    const tail = capacity >= 32 ? (capacity === 48 ? 16 : 8) : 0;
+    result.push(...Array<DepotColor>(capacity - tail).fill(color));
+    if (tail) {
+      const due = Math.min(order.length - 1, position + 3 + Math.floor(variant / 3));
+      const groups = tails.get(due) ?? [];
+      groups.push([color, tail]);
+      tails.set(due, groups);
+    }
+    for (const [reservedColor, size] of tails.get(position) ?? [])
+      result.push(...Array<DepotColor>(size).fill(reservedColor));
+  }
+  return result;
+}
+
 function passengerSequence(buses: DepotBus[], order: number[], version: DepotFleetVersion, stage: number) {
   if (version === 1) return order.flatMap((i) => Array<DepotColor>(buses[i].capacity).fill(buses[i].color));
   const opening = version === 2 ? previousOpening : openingGroups(stage);
@@ -422,11 +477,12 @@ export function createDepot(
   fleetVersion: DepotFleetVersion = CURRENT_FLEET_VERSION,
   steadyBelt = true,
 ): DepotState {
-  const index = Number.isInteger(level) && level >= 1 && level <= levels.length ? level - 1 : 0;
+  const count = layout === 'compact' ? LEVEL_COUNT : ORIGINAL_LEVEL_COUNT;
+  const index = Number.isInteger(level) && level >= 1 && level <= count ? level - 1 : 0;
   const definition = levels[index];
   const buses =
     layout === 'compact'
-      ? compactRounds[fleetVersion][index].buses.map((bus) => ({ ...bus, route: [] }))
+      ? compactFleet(index, fleetVersion).buses.map((bus) => ({ ...bus, route: [] }))
       : definition.buses.map<DepotBus>(([color, x, y, angle, capacity], idx) => ({
           id: `bus-${idx + 1}`,
           color,
@@ -443,8 +499,13 @@ export function createDepot(
           route: [],
           traveled: 0,
         }));
-  const version = layout === 'compact' ? fleetVersion : 1;
-  const queue = passengerSequence(buses, serviceOrder(index, layout, version), version, index);
+  const version =
+    index >= ORIGINAL_LEVEL_COUNT ? CURRENT_FLEET_VERSION : layout === 'compact' ? fleetVersion : 1;
+  const order = serviceOrder(index, layout, version);
+  const queue =
+    index >= ORIGINAL_LEVEL_COUNT
+      ? campaignPassengers(buses, order, campaign[index - ORIGINAL_LEVEL_COUNT].variant)
+      : passengerSequence(buses, order, version, index);
   const totalPassengers = queue.length;
   const passengers = queue.splice(0, beltCapacity(layout)).map((color, i) => newPassenger(i, color, i));
   return {
@@ -705,54 +766,6 @@ export function passengerPose(state: DepotState, p: DepotPassenger): DepotPose {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   return { x: from.x + dx * t, y: from.y + dy * t, angle: Math.atan2(dx, -dy) / RAD };
-}
-
-function forward(angle: number): Point {
-  return { x: Math.sin(angle * RAD), y: -Math.cos(angle * RAD) };
-}
-
-function laneExit(layout: DepotLayout, p: DepotPose) {
-  const ROAD = roads[layout];
-  const v = forward(p.angle);
-  const tx = Math.abs(v.x) < 1e-8 ? Infinity : ((v.x > 0 ? ROAD.right : ROAD.left) - p.x) / v.x;
-  const ty = Math.abs(v.y) < 1e-8 ? Infinity : ((v.y > 0 ? ROAD.bottom : ROAD.top) - p.y) / v.y;
-  const t = Math.min(tx, ty);
-  return { x: p.x + v.x * t, y: p.y + v.y * t, t, side: tx < ty ? 'side' : v.y < 0 ? 'top' : 'bottom' };
-}
-
-function dot(a: Point, b: Point) {
-  return a.x * b.x + a.y * b.y;
-}
-
-// Intersect the time intervals in which two oriented rectangles overlap on each separating axis.
-function hitsOnExit(bus: DepotBus, other: DepotBus, pose: DepotPose, limit: number): boolean {
-  const dir = forward(bus.angle);
-  const right = { x: -dir.y, y: dir.x };
-  const otherDir = forward(pose.angle);
-  const otherRight = { x: -otherDir.y, y: otherDir.x };
-  const offset = { x: pose.x - bus.x, y: pose.y - bus.y };
-  let entry = 0;
-  let exit = limit;
-  for (const axis of [dir, right, otherDir, otherRight]) {
-    const gap = dot(offset, axis);
-    const speed = dot(dir, axis);
-    const reach =
-      (bus.length * Math.abs(dot(dir, axis)) +
-        bus.width * Math.abs(dot(right, axis)) +
-        other.length * Math.abs(dot(otherDir, axis)) +
-        other.width * Math.abs(dot(otherRight, axis))) /
-      2;
-    if (Math.abs(speed) < 1e-8) {
-      if (Math.abs(gap) >= reach) return false;
-      continue;
-    }
-    const a = (gap - reach) / speed;
-    const b = (gap + reach) / speed;
-    entry = Math.max(entry, Math.min(a, b));
-    exit = Math.min(exit, Math.max(a, b));
-    if (entry >= exit) return false;
-  }
-  return true;
 }
 
 export function getBlockers(state: DepotState, id: string): string[] {

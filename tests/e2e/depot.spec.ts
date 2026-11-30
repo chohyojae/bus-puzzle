@@ -1,7 +1,9 @@
 import { expect, type Page, test } from '@playwright/test';
-import { createDepot, getBlockers } from '../../src/game/depot/logic';
+import { createDepot, dispatchBus, getBlockers, recommendBus, tickDepot } from '../../src/game/depot/logic';
+import { checkpoint, newSession } from '../../src/game/depot/session';
+import { stops } from '../../src/game/depot/stages';
 import { exportBackup } from '../../src/storage/import-export';
-import { createEmptySave } from '../../src/storage/save-schema';
+import { createEmptySave, type SaveData } from '../../src/storage/save-schema';
 
 const bus = (page: Page, id: number) => page.locator(`[data-vehicle-id="bus-${id}"]`);
 const tapBus = (page: Page, id: number) => bus(page, id).locator('.vehicle-hit').click();
@@ -44,9 +46,7 @@ async function waitForGame(page: Page) {
     .toBe(true);
 }
 
-async function restoreThirdStop(page: Page) {
-  const save = createEmptySave();
-  save.depotRun = { version: 1, stageId: 'depot-sunset', layout: 'compact', elapsed: 0, moves: [] };
+async function importDepotSave(page: Page, save: SaveData) {
   await button(page, '일시정지').click();
   await button(page, '설정').click();
   await page.getByLabel('저장 데이터 가져오기', { exact: true }).setInputFiles({
@@ -58,8 +58,72 @@ async function restoreThirdStop(page: Page) {
   await button(page, '기록 병합').click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await button(page, '게임으로').click();
+}
+
+async function restoreThirdStop(page: Page) {
+  const save = createEmptySave();
+  save.depotRun = { version: 1, stageId: 'depot-sunset', layout: 'compact', elapsed: 0, moves: [] };
+  await importDepotSave(page, save);
   await expect(button(page, '3단계 · 단계 선택')).toBeVisible();
 }
+
+// Save just before the last departure so the browser performs the win and unlock.
+function lastDepartureSave(level: number) {
+  const session = newSession(level);
+  while (session.game.status === 'playing' && session.game.elapsed < 600) {
+    const id = recommendBus(session.game);
+    if (id) {
+      session.moves.push({ id, at: session.game.elapsed });
+      const result = dispatchBus(session.game, id);
+      expect(result.reason).toBeUndefined();
+      session.game = result.state;
+    }
+    const next = tickDepot(session.game, 0.5);
+    if (next.status === 'won') return { ...createEmptySave(), depotRun: checkpoint(session) };
+    session.game = next;
+  }
+  throw new Error(`${level}단계의 마지막 출발을 재현할 수 없습니다.`);
+}
+
+test('clearing the original route unlocks the first campaign stop and keeps its progress', async ({
+  page,
+}) => {
+  await openWithPausedClock(page);
+  await importDepotSave(page, lastDepartureSave(3));
+  await advanceGame(page, 800);
+  await button(page, '다음 단계').click();
+  await button(page, '4단계 · 단계 선택').click();
+  const dialog = page.getByRole('dialog', { name: '단계 선택' });
+  const chapter = dialog.getByRole('combobox', { name: '장 선택' });
+  await expect(chapter).toHaveValue('1');
+  await expect(button(page, `4단계 ${stops[3].name}`)).toBeEnabled();
+  await expect(button(page, `5단계 ${stops[4].name}`)).toBeDisabled();
+  await chapter.selectOption('10');
+  await expect(button(page, `103단계 ${stops[102].name}`)).toBeDisabled();
+  await chapter.selectOption('0');
+  await expect(button(page, `3단계 ${stops[2].name}`)).toHaveAccessibleDescription(/클리어/);
+  await button(page, '닫기').click();
+  await button(page, '힌트').click();
+  const recommended = page.locator('[data-phase="parked"].suggested');
+  const id = await recommended.getAttribute('data-vehicle-id');
+  await recommended.locator('.vehicle-hit').click();
+  await page.reload();
+  await waitForGame(page);
+  await expect(button(page, '4단계 · 단계 선택')).toBeVisible();
+  await expect(page.locator(`[data-vehicle-id="${id}"]`)).toHaveAttribute('data-phase', 'driving');
+});
+
+test('the last stop opens the final chapter after all its passengers board', async ({ page }) => {
+  await openWithPausedClock(page);
+  await importDepotSave(page, lastDepartureSave(103));
+  await advanceGame(page, 800);
+  const result = page.getByRole('dialog', { name: '모두 탔어요!' });
+  await expect(result).toContainText(stops[102].name);
+  await result.getByRole('button', { name: '단계 선택' }).click();
+  await expect(page.getByRole('combobox', { name: '장 선택' })).toHaveValue('10');
+  await expect(button(page, '다음 장')).toBeDisabled();
+  await expect(button(page, `103단계 ${stops[102].name}`)).toHaveAccessibleDescription(/클리어/);
+});
 
 test('the depot opens directly, the belt moves, and a blocked bus stays in its place', async ({ page }) => {
   const errors: string[] = [];

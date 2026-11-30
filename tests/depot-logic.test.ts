@@ -10,7 +10,7 @@ import {
   dispatchBus,
   getBlockers,
   isBlindBus,
-  LEVEL_COUNT,
+  ORIGINAL_LEVEL_COUNT,
   type Point,
   passengerPose,
   queuePoses,
@@ -174,7 +174,7 @@ describe('순환 정류장', () => {
   });
 
   it('기존 산책로 판의 72행 배치와 승객 색 순서가 유지된다', () => {
-    for (let level = 1; level <= LEVEL_COUNT; level++) {
+    for (let level = 1; level <= ORIGINAL_LEVEL_COUNT; level++) {
       const state = createDepot(level, 'promenade');
       expect(state.passengers).toHaveLength(288);
       const poses = state.passengers.map((p) => passengerPose(state, p));
@@ -201,7 +201,7 @@ describe('순환 정류장', () => {
   });
 
   it('새 정류장은 네 명씩 42행만 순환하고, 대기객이 그 네 배 이상이다', () => {
-    for (let level = 1; level <= LEVEL_COUNT; level++) {
+    for (let level = 1; level <= ORIGINAL_LEVEL_COUNT; level++) {
       const state = createDepot(level);
       expect(state.layout).toBe('compact');
       expect(state.passengers).toHaveLength(168);
@@ -261,7 +261,7 @@ describe('순환 정류장', () => {
   });
 
   it('새 판의 48인승은 32명에서 기다리며 다음 차가 줄을 비워야 남은 16명이 올라탄다', () => {
-    for (let level = 1; level <= LEVEL_COUNT; level++) {
+    for (let level = 1; level <= ORIGINAL_LEVEL_COUNT; level++) {
       const initial = createDepot(level);
       const models = new Map(initial.buses.map((b) => [b.capacity, [b.length, b.width]]));
       expect(models).toEqual(
@@ -514,7 +514,7 @@ describe('순환 정류장', () => {
   it('직각·대각선 차량의 차체가 겹치지 않으며 승강장은 일곱 곳이다', () => {
     const start = createDepot();
     expect(start.buses).toHaveLength(57);
-    for (let l = 1; l <= LEVEL_COUNT; l++) {
+    for (let l = 1; l <= ORIGINAL_LEVEL_COUNT; l++) {
       const buses = createDepot(l).buses;
       expect(buses.some((b) => b.angle % 90 === 0)).toBe(true);
       expect(buses.some((b) => b.angle % 90 !== 0)).toBe(true);
@@ -580,7 +580,7 @@ describe('순환 정류장', () => {
   });
 
   it('세 단계에서 두 줄의 대기 승객 전원이 누락 없이 들어오고 매 프레임 이동이 이어진다', () => {
-    for (let level = 1; level <= LEVEL_COUNT; level++) {
+    for (let level = 1; level <= ORIGINAL_LEVEL_COUNT; level++) {
       let state = createDepot(level);
       const firstWaitingId = state.passengers.length;
       const entered = new Set<number>();
@@ -636,7 +636,20 @@ describe('순환 정류장', () => {
     }
   });
 
-  for (let level = 1; level <= LEVEL_COUNT; level++) {
+  it('4단계에서 앞줄 승객이 탈 수 없는 버스 일곱 대를 먼저 보내면 승강장이 막힌다', () => {
+    let game = createDepot(4);
+    for (const id of [33, 24, 25, 26, 34, 30, 31]) {
+      const move = dispatchBus(game, `bus-${id}`);
+      expect(move.reason).toBeUndefined();
+      game = tickDepot(move.state, 0.5);
+    }
+    game = tickDepot(game, 30);
+    expect(game.buses.filter((bus) => bus.bay !== null)).toHaveLength(7);
+    expect(game.boardedCount).toBe(0);
+    expect(game.status).toBe('lost');
+  });
+
+  for (let level = 1; level <= ORIGINAL_LEVEL_COUNT; level++) {
     it(`${level}단계는 힌트 순서로 모든 승객을 태우고 출발한다`, () => {
       let state = createDepot(level);
       for (let t = 0; t < 360 && state.status === 'playing'; t += 0.25) {

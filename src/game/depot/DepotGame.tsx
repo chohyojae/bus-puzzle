@@ -8,7 +8,6 @@ import { feedback } from '../render/feedback';
 import { startFrameLoop } from '../render/frame-loop';
 import garage from './art/garage.webp';
 import garden from './art/garden.webp';
-import lighthouse from './art/lighthouse.webp';
 import { type BoardHandle, DepotBoard } from './DepotBoard';
 import {
   activeQueueSide,
@@ -19,6 +18,7 @@ import {
   recommendBus,
   tickLiveDepot,
 } from './logic';
+import { StageSelector } from './StageSelector';
 import {
   checkpoint,
   type DepotSession,
@@ -407,37 +407,16 @@ function Play({ storage }: { storage: SaveController }) {
         </Modal>
       )}
       {panel === 'stages' && (
-        <Modal title="단계 선택" onClose={() => setPanel(null)}>
-          <img className="depot-vignette" src={lighthouse} alt="" />
-          <div className="depot-menu">
-            {stops.map((stop, i) => {
-              const unlocked =
-                i === 0 || known[stops[i - 1].id]?.cleared || known[stop.id]?.cleared || view.level === i + 1;
-              return (
-                <button
-                  key={stop.id}
-                  type="button"
-                  disabled={!unlocked || locked}
-                  onClick={() => {
-                    if (i + 1 === view.level && view.status === 'playing') setPanel(null);
-                    else startLevel(i + 1);
-                  }}
-                >
-                  <strong>{i + 1}단계</strong>
-                  <span>{stop.name}</span>
-                  {known[stop.id]?.cleared ? (
-                    <Icon name="check" size={17} />
-                  ) : (
-                    !unlocked && <Icon name="lock" size={15} />
-                  )}
-                </button>
-              );
-            })}
-            <button type="button" onClick={() => setPanel(null)}>
-              닫기
-            </button>
-          </div>
-        </Modal>
+        <StageSelector
+          currentLevel={view.level}
+          progress={known}
+          locked={locked}
+          onClose={() => setPanel(null)}
+          onSelect={(level) => {
+            if (level === view.level && view.status === 'playing') setPanel(null);
+            else startLevel(level);
+          }}
+        />
       )}
       {panel === 'settings' && (
         <div className="depot-settings">

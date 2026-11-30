@@ -1,8 +1,26 @@
-export const stops = [
+import { campaign } from './campaign';
+import { campaignTypes } from './campaign/types';
+
+export const originalStops = [
   { id: 'depot-lighthouse', name: '등대 선착장' },
   { id: 'depot-wave', name: '파도길 정류장' },
   { id: 'depot-sunset', name: '노을 부두' },
 ] as const;
+
+interface Stop {
+  id: string;
+  name: string;
+  typeLabel?: string;
+}
+
+export const stops: Stop[] = [
+  ...originalStops,
+  ...campaign.map(({ kind, variant, name }) => ({
+    id: `depot-${kind}-${variant}`,
+    name,
+    typeLabel: campaignTypes[kind],
+  })),
+];
 
 export const busColors = {
   coral: { paint: '#ee634d', name: '빨간색', mark: '●' },

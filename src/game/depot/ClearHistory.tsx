@@ -3,7 +3,7 @@ import { Icon } from '../../app/icons';
 import { Modal } from '../../app/Modal';
 import { countDepotClears } from '../../storage/depot-history';
 import type { SaveData } from '../../storage/save-schema';
-import { formatDifficulty } from './format-difficulty';
+import { DifficultyLabel } from './DifficultyLabel';
 import { stops } from './stages';
 
 const stageById = new Map(stops.map((stop, index) => [stop.id, { ...stop, level: index + 1 }]));
@@ -65,11 +65,15 @@ export function ClearHistory({
                   <div className="depot-history-entry">
                     <strong>{stage ? `${stage.level}단계 · ${stage.name}` : row.stageId}</strong>
                     <span>
-                      {row.difficulty !== undefined
-                        ? formatDifficulty(row.difficulty)
-                        : stage?.grade !== undefined
-                          ? `현재 ${formatDifficulty(stage.grade)}`
-                          : '난이도 미기록'}
+                      {row.difficulty !== undefined ? (
+                        <DifficultyLabel grade={row.difficulty} />
+                      ) : stage?.grade !== undefined ? (
+                        <>
+                          현재 <DifficultyLabel grade={stage.grade} />
+                        </>
+                      ) : (
+                        '난이도 미기록'
+                      )}
                     </span>
                     <time dateTime={row.date}>
                       {row.earlier && '첫 클리어 '}

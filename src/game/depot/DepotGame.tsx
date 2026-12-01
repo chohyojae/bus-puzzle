@@ -11,7 +11,7 @@ import garage from './art/garage.webp';
 import garden from './art/garden.webp';
 import { ClearHistory } from './ClearHistory';
 import { type BoardHandle, DepotBoard } from './DepotBoard';
-import { formatDifficulty } from './format-difficulty';
+import { DifficultyLabel, formatDifficulty } from './DifficultyLabel';
 import {
   activeQueueSide,
   bayGeometry,
@@ -99,7 +99,7 @@ function Play({ storage }: { storage: SaveController }) {
   const { mutate, latest, locked } = storage;
   const active = !panel && !hidden && !locked && view.status === 'playing';
   const currentStop = stops[view.level - 1];
-  const difficulty = formatDifficulty(view.fleetVersion >= 5 ? currentStop.grade : undefined);
+  const difficulty = <DifficultyLabel grade={view.fleetVersion >= 5 ? currentStop.grade : undefined} />;
 
   // Keep animation positions out of React. The interface changes when a passenger or bus changes state.
   const persist = useCallback(
@@ -426,7 +426,7 @@ function Play({ storage }: { storage: SaveController }) {
       {panel === 'restart' && (
         <Modal title="다시 시작할까요?" onClose={() => setPanel(null)}>
           <p>
-            {currentStop.name} · {formatDifficulty(currentStop.grade)}
+            {currentStop.name} · <DifficultyLabel grade={currentStop.grade} />
           </p>
           <p>버스와 승객이 처음 위치로 돌아가요.</p>
           <div className="depot-menu">
@@ -490,7 +490,9 @@ function Play({ storage }: { storage: SaveController }) {
       )}
       {panel === 'retry' && (
         <Modal title={`${retryLevel}단계에 재도전할까요?`} onClose={() => setPanel('history')}>
-          <p>{formatDifficulty(stops[retryLevel - 1].grade)}</p>
+          <p>
+            <DifficultyLabel grade={stops[retryLevel - 1].grade} />
+          </p>
           <p>진행 중인 판을 종료하고 {stops[retryLevel - 1].name}을 기본 승강장 수로 시작합니다.</p>
           <div className="depot-menu">
             <button type="button" className="ocean" disabled={locked} onClick={() => startLevel(retryLevel)}>
@@ -548,7 +550,7 @@ function Play({ storage }: { storage: SaveController }) {
                   aria-description={formatDifficulty(stops[view.level].grade)}
                   onClick={() => startLevel(view.level + 1)}
                 >
-                  다음 단계 · {formatDifficulty(stops[view.level].grade)}
+                  다음 단계 · <DifficultyLabel grade={stops[view.level].grade} />
                 </button>
               ) : (
                 <button type="button" className="ocean" onClick={() => setPanel('stages')}>

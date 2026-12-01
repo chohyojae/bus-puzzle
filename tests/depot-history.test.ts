@@ -1,20 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import { newDepotClear, recordDepotClear } from '../src/storage/depot-history';
 import { exportBackup, mergeSaves, parseBackup } from '../src/storage/import-export';
-import { createEmptySave, saveSchema } from '../src/storage/save-schema';
+import { createEmptySave, migrateSave, saveSchema } from '../src/storage/save-schema';
 
 const id = 'depot-lighthouse';
 
 describe('승강장 클리어 기록', () => {
   it('같은 완료 이벤트를 한 번만 저장하고 재도전 기록을 따로 남긴다', () => {
-    const first = newDepotClear(id, 4, 8, 1);
+    const first = newDepotClear(id, 4, 8, 0);
     const second = newDepotClear(id, 4, 4);
     const once = recordDepotClear(createEmptySave(), first);
     const twice = recordDepotClear(recordDepotClear(once, first), second);
     const restored = parseBackup(exportBackup(twice));
     expect(restored.roundProgressById[id].clearCount).toBe(2);
     expect(restored.depotClearHistory?.map((entry) => entry.usedBays - entry.startingBays)).toEqual([4, 0]);
-    expect(restored.depotClearHistory?.map((entry) => entry.difficulty)).toEqual([1, undefined]);
+    expect(restored.depotClearHistory?.map((entry) => entry.difficulty)).toEqual([0, undefined]);
+  });
+
+  it('이전 버전에서 1점으로 저장한 클리어 기록과 해금 상태를 보존한다', () => {
+    const oldClear = newDepotClear(id, 4, 4, 1);
+    const save = recordDepotClear(createEmptySave(), oldClear);
+    const migrated = migrateSave({ ...save, saveSchemaVersion: 7 });
+    expect(migrated).toEqual(save);
   });
 
   it('두 기기에서 따로 깬 판을 합치고 이전 기록과 공통 기록은 한 번씩만 센다', () => {

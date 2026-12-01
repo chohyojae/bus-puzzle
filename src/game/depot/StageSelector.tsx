@@ -3,7 +3,7 @@ import { Icon } from '../../app/icons';
 import { Modal } from '../../app/Modal';
 import type { SaveData } from '../../storage/save-schema';
 import { CHAPTER_SIZE } from './campaign/progression';
-import { formatDifficulty } from './format-difficulty';
+import { DifficultyLabel, formatDifficulty } from './DifficultyLabel';
 import { stops } from './stages';
 
 const pages = Array.from({ length: Math.ceil(stops.length / CHAPTER_SIZE) }, (_, index) => ({
@@ -104,7 +104,10 @@ export function StageSelector({
                   )}
                 </span>
                 <strong>{stop.name}</strong>
-                {detail && <small>{detail}</small>}
+                <small>
+                  {stop.typeLabel && `${stop.typeLabel} · `}
+                  <DifficultyLabel grade={stop.grade} /> · 기본 {stop.minimumBays}칸
+                </small>
               </button>
             );
           })}

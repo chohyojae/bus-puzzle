@@ -3,7 +3,7 @@ import { stageOrder } from '../../src/game/depot/campaign/progression';
 import { createDepot, dispatchBus, getBlockers, recommendBus, tickDepot } from '../../src/game/depot/logic';
 import { checkpoint, expandPlatform, newSession } from '../../src/game/depot/session';
 import { stops } from '../../src/game/depot/stages';
-import { newDepotClear } from '../../src/storage/depot-history';
+import { newDepotClear, recordDepotClear } from '../../src/storage/depot-history';
 import { exportBackup } from '../../src/storage/import-export';
 import { createEmptySave, type SaveData } from '../../src/storage/save-schema';
 
@@ -124,7 +124,6 @@ for (const { stageId, minimum, firstMoves } of [
     const openBays = page.locator('[data-bay-open="true"]');
     await openWithPausedClock(page);
     const grade = stops[level - 1].grade;
-    await expect(page.locator('.depot-stage-info')).toHaveText(`${stops[0].name}난이도 ${stops[0].grade}/10`);
     await importDepotSave(page, { ...createEmptySave(), depotRun: checkpoint(session) });
     await expect(openBays).toHaveCount(minimum);
     await button(page, '승강장 한 칸 추가').click();
@@ -173,6 +172,39 @@ for (const { stageId, minimum, firstMoves } of [
 async function selectSectionFor(page: Page, level: number) {
   await page.getByRole('combobox', { name: '단계 구간' }).selectOption(String(Math.floor((level - 1) / 50)));
 }
+
+test('an introductory stop shows a sprout from its first move through clear history', async ({ page }) => {
+  await openWithPausedClock(page);
+  const first = stops[0];
+  const info = page.locator('.depot-stage-info');
+  await expect(info).toHaveText(`${first.name}난이도 🌱`);
+  await expect(info.getByRole('img', { name: '난이도 입문' })).toHaveText('난이도 🌱');
+  await button(page, '1단계 · 단계 선택').click();
+  const stageButton = button(page, `1단계 ${first.name}`);
+  await expect(stageButton).toHaveAccessibleDescription(/난이도 입문/);
+  await expect(stageButton).toContainText('난이도 🌱');
+  await button(page, '닫기').click();
+  await button(page, '힌트').click();
+  await page.locator('[data-phase="parked"].suggested .vehicle-hit').click();
+  await expect(info).toHaveText('난이도 🌱');
+
+  const saved = lastDepartureSave(1);
+  const old = {
+    ...newDepotClear(first.id, first.minimumBays, first.minimumBays, 1),
+    clearedAt: '2025-01-01T00:00:00.000Z',
+  };
+  await importDepotSave(page, recordDepotClear(saved, old));
+  await advanceGame(page, 800);
+  const result = page.getByRole('dialog', { name: '모두 탔어요!' });
+  await expect(result.getByRole('img', { name: '난이도 입문' })).toHaveText('난이도 🌱');
+  await page.reload();
+  await waitForGame(page);
+  await button(page, '클리어 기록').click();
+  const entries = page.getByRole('dialog', { name: '클리어 기록' }).getByRole('listitem');
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first().getByRole('img', { name: '난이도 입문' })).toHaveText('난이도 🌱');
+  await expect(entries.last().getByText('난이도 1/10', { exact: true })).toBeVisible();
+});
 
 test('older clears show the current difficulty when their original score was not recorded', async ({
   page,

@@ -6,7 +6,7 @@ import { replay } from '../game/domain/engine';
 import { encodeState } from '../game/domain/solver';
 import { depotClearHistorySchema } from './depot-history';
 
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 8;
 const safeKey = z.string().regex(/^[a-z][a-z0-9-]{0,79}$/);
 const timestamp = z.string().datetime();
 const knownDepotStopIds = new Set(canonicalStops.map((stop) => stop.id));
@@ -204,6 +204,7 @@ export function migrateSave(input: unknown): SaveData {
       version === 6 ? rankedCatalog : originalCatalog,
     );
   }
+  if (version === 7) return saveSchema.parse({ ...input, saveSchemaVersion: SAVE_VERSION });
   return saveSchema.parse(input);
 }
 

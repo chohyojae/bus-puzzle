@@ -24,7 +24,7 @@ export const canonicalStops: Stop[] = [
 ];
 
 export function displayDifficulty(score: number) {
-  return Math.max(1, Math.min(10, Math.round(score / 10)));
+  return Math.max(0, Math.min(10, Math.round(score / 10)));
 }
 
 export const stops = stageOrder.map((index) => {

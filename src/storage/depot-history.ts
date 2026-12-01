@@ -9,7 +9,7 @@ export const depotClearSchema = z
     clearedAt: z.string().datetime(),
     startingBays: bayCount,
     usedBays: z.number().int().min(3).max(8),
-    difficulty: z.number().int().min(1).max(10).optional(),
+    difficulty: z.number().int().min(0).max(10).optional(),
   })
   .strict()
   .refine((entry) => entry.startingBays <= entry.usedBays, '승강장 수를 확인해 주세요.');

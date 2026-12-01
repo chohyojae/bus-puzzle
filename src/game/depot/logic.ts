@@ -1,4 +1,5 @@
 import { campaign } from './campaign';
+import { expansionOpeningColorHelp } from './campaign/expansion';
 import { planParking } from './campaign/parking';
 import { stageMinimum, stageOrder } from './campaign/progression';
 import { currentShapes, hitsOnExit, laneExit, roads } from './parking-geometry';
@@ -394,7 +395,7 @@ const stageFleets = new Map<number, ReturnType<typeof buildStageFleet>>();
 function stageFleet(index: number) {
   const cached = stageFleets.get(index);
   if (cached) return cached;
-  const fleet = buildStageFleet(legacyFleet(index, 4), index);
+  const fleet = buildStageFleet(legacyFleet(index, 4), index, expansionOpeningColorHelp(index));
   stageFleets.set(index, fleet);
   return fleet;
 }

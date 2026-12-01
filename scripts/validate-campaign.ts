@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { campaign } from '../src/game/depot/campaign';
-import { stageMinimum, stageOrder, stageScores } from '../src/game/depot/campaign/progression';
+import {
+  CHAPTER_SIZE,
+  MIN_MIXED_SCORE,
+  stageMinimum,
+  stageOrder,
+  stageScores,
+} from '../src/game/depot/campaign/progression';
+import { publishedStageOrder } from '../src/game/depot/campaign/published-order';
 import { campaignTypes } from '../src/game/depot/campaign/types';
 import {
   bayGeometry,
@@ -31,13 +39,16 @@ function parkingSignature({ buses }: DepotState) {
 }
 
 function validateCatalog() {
-  assert.equal(campaign.length, 100, '신규 스테이지 수');
+  assert.equal(LEVEL_COUNT, 500, '전체 스테이지 수');
   assert.equal(LEVEL_COUNT, ORIGINAL_LEVEL_COUNT + campaign.length, '플레이 가능한 단계 수');
   assert.equal(stops.length, LEVEL_COUNT, '화면의 단계 수');
   assert.equal(new Set(stops.map((stop) => stop.id)).size, stops.length, '단계 ID 중복');
   assert.equal(new Set(stops.map((stop) => stop.name)).size, stops.length, '단계 이름 중복');
   for (const kind of Object.keys(campaignTypes)) {
-    const variants = campaign.filter((design) => design.kind === kind).map((stage) => stage.variant);
+    const variants = campaign
+      .slice(0, publishedStageOrder.length - ORIGINAL_LEVEL_COUNT)
+      .filter((design) => design.kind === kind)
+      .map((stage) => stage.variant);
     assert.deepEqual(
       variants.toSorted((a, b) => a - b),
       Array.from({ length: 10 }, (_, i) => i + 1),
@@ -51,28 +62,78 @@ function validateCatalog() {
   );
   assert.equal(stageScores.length, LEVEL_COUNT, '난이도 측정값 수');
   assert.deepEqual(new Set(stageOrder.map(stageMinimum)), new Set([4, 5, 6, 7]), '캠페인의 최소 승강장 수');
-  let previousScore = -Infinity;
+  assert.deepEqual(
+    stageOrder.slice(0, CHAPTER_SIZE),
+    publishedStageOrder.slice(0, CHAPTER_SIZE),
+    '첫 50단계 순서',
+  );
   for (const [i, source] of stageOrder.entries()) {
     const score = stageScores[source];
     const stop = stops[i];
-    assert(Number.isFinite(score) && score >= 0 && score <= 100, `${i + 1}단계 난이도 점수 범위`);
-    assert(score >= previousScore, `${i + 1}단계 점수 ${score}가 이전 단계 ${previousScore}보다 낮음`);
+    const minimum = i < CHAPTER_SIZE ? 0 : MIN_MIXED_SCORE;
+    assert(Number.isFinite(score) && score >= minimum && score <= 100, `${i + 1}단계 난이도 ${score} 범위`);
+    if (i > 0 && i < CHAPTER_SIZE)
+      assert(score >= stageScores[stageOrder[i - 1]], `${i + 1}단계의 난이도가 이전 단계보다 낮음`);
     assert.equal(stop.score, score, `${stop.name} 표시 점수 불일치`);
-    assert(
-      stop.grade !== undefined && Number.isInteger(stop.grade) && stop.grade >= 1 && stop.grade <= 10,
-      `${stop.name}의 등급이 1~10 범위를 벗어남`,
-    );
-    previousScore = score;
+    assert.equal(stop.grade, Math.max(1, Math.round(score / 10)), `${stop.name} 표시 난이도 불일치`);
   }
+  for (let from = CHAPTER_SIZE; from < LEVEL_COUNT; from += CHAPTER_SIZE) {
+    const scores = stageOrder.slice(from, from + CHAPTER_SIZE).map((index) => stageScores[index]);
+    const label = `${from + 1}~${from + CHAPTER_SIZE}단계`;
+    assert.equal(scores.length, CHAPTER_SIZE, label);
+    // A perfect 100 belongs to the uppermost raw-score band.
+    const bands = new Set(scores.map((score) => Math.min(9, Math.floor(score / 10))));
+    for (let band = Math.floor(MIN_MIXED_SCORE / 10); band < 10; band++)
+      assert(bands.has(band), `${label}의 ${band}0점대 스테이지 누락`);
+    assert(
+      scores.some((score, i) => i > 0 && score < scores[i - 1]),
+      `${label}의 난이도가 계속 오름`,
+    );
+    assert(
+      scores.some((score, i) => i > 0 && score > scores[i - 1]),
+      `${label}의 난이도가 계속 내림`,
+    );
+  }
+  const opening = createHash('sha256');
   const signatures = new Map<string, string>();
   let diagonal = false;
   for (const [i, stop] of stops.entries()) {
     const game = createDepot(i + 1);
+    if (i < CHAPTER_SIZE) {
+      // Original 50 positions, queues, colors, capacities and raw scores as published in fa18abc.
+      const fleet = game.buses.map((b) => [
+        b.id,
+        b.x.toFixed(6),
+        b.y.toFixed(6),
+        b.angle.toFixed(6),
+        b.length,
+        b.width,
+        b.capacity,
+        b.color,
+        b.blind,
+      ]);
+      opening.update(
+        JSON.stringify([
+          stop.id,
+          stop.name,
+          stop.score,
+          game.minimumBays,
+          fleet,
+          game.passengers.map((p) => p.color),
+          game.queue,
+        ]),
+      );
+    }
     const signature = parkingSignature(game);
     assert(!signatures.has(signature), `${stop.name}: ${signatures.get(signature)}와 같은 주차 배치`);
     signatures.set(signature, stop.name);
     diagonal ||= game.buses.some((bus) => bus.angle % 90 !== 0);
   }
+  assert.equal(
+    opening.digest('hex'),
+    'cbdbcdd14598b6a0b85d80a86d4afc04b87fd19a29d9edef5dbd53cc965222d8',
+    '첫 50단계 구성 변경',
+  );
   assert(diagonal, '대각선 주차 배치 누락');
 }
 
@@ -123,7 +184,7 @@ function validateStage(level: number) {
   const design = campaign[source - ORIGINAL_LEVEL_COUNT];
   const expectedId = design ? `depot-${design.kind}-${design.variant}` : originalStops[source]?.id;
   assert.equal(stops[level - 1].id, expectedId, '저장 ID와 단계 정의 불일치');
-  if (design) {
+  if (design && source < publishedStageOrder.length) {
     const legacy = createDepot(level, 'compact', 'left-first', 4);
     assert.equal(legacy.buses.length, design.stalls.length, 'v4 차량 수 불일치');
     for (const [i, bus] of legacy.buses.entries())
@@ -228,7 +289,7 @@ if (args.length > 0) {
   else {
     validateCatalog();
     console.log(
-      `v5 ${LEVEL_COUNT}단계 모두 기본 4~7칸으로 완주 · 한 칸 적은 풀이 불가 · ${Object.keys(campaignTypes).length}개 유형`,
+      `v5 ${LEVEL_COUNT}단계 기본 4~7칸 완주 · 한 칸 적은 풀이 불가 · 첫 ${CHAPTER_SIZE}단계 보존 · 이후 ${MIN_MIXED_SCORE}~100점 혼합`,
     );
   }
 }

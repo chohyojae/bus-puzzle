@@ -5,7 +5,7 @@ type Fleet = { buses: DepotBus[]; order: number[] };
 
 // Keys identify the original stop and stall (both zero-based). Values turn the
 // existing bus in place, preserving each authored parking silhouette and vehicle size.
-const turnsByStop: Record<number, Record<number, number>> = {
+export const turnsByStop: Record<number, Record<number, number>> = {
   1: { 44: 180, 50: 180 },
   2: { 49: 180 },
   3: { 24: 75, 28: 180, 30: 180, 31: 180, 36: 180 },

@@ -3,9 +3,10 @@ import { Icon } from '../../app/icons';
 import { Modal } from '../../app/Modal';
 import { countDepotClears } from '../../storage/depot-history';
 import type { SaveData } from '../../storage/save-schema';
+import { formatDifficulty } from './format-difficulty';
 import { stops } from './stages';
 
-const stageById = new Map(stops.map((stop, index) => [stop.id, { name: stop.name, level: index + 1 }]));
+const stageById = new Map(stops.map((stop, index) => [stop.id, { ...stop, level: index + 1 }]));
 const dates = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
 const pageSize = 15;
 
@@ -16,6 +17,7 @@ function historyRows(save: SaveData) {
     key: entry.id,
     stageId: entry.stageId,
     date: entry.clearedAt,
+    difficulty: entry.difficulty,
     detail: `기본 ${entry.startingBays}칸 · 사용 ${entry.usedBays}칸`,
     extra: `+${entry.usedBays - entry.startingBays}`,
     earlier: false,
@@ -28,6 +30,7 @@ function historyRows(save: SaveData) {
       key: id,
       stageId: id,
       date: progress.firstClearedAt,
+      difficulty: undefined,
       detail: `이전 기록 ${count}회 · 추가 칸 미기록`,
       extra: '',
       earlier: true,
@@ -61,6 +64,13 @@ export function ClearHistory({
                 <li key={row.key}>
                   <div className="depot-history-entry">
                     <strong>{stage ? `${stage.level}단계 · ${stage.name}` : row.stageId}</strong>
+                    <span>
+                      {row.difficulty !== undefined
+                        ? formatDifficulty(row.difficulty)
+                        : stage?.grade !== undefined
+                          ? `현재 ${formatDifficulty(stage.grade)}`
+                          : '난이도 미기록'}
+                    </span>
                     <time dateTime={row.date}>
                       {row.earlier && '첫 클리어 '}
                       {dates.format(new Date(row.date))}

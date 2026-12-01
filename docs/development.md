@@ -27,7 +27,7 @@ bun run build
 bun run preview --port 4173 --strictPort
 ```
 
-빌드는 클래식 라운드 검증, 기본 게임 103단계의 최소 승강장 증명 및 기본 칸 완주 검사, TypeScript·Biome 검사, Vite 빌드 순서로 진행합니다. 결과물인 `dist/`를 `http://127.0.0.1:4173/bus-puzzle/`에서 확인할 수 있습니다. 소스를 바꾼 뒤에는 다시 빌드해야 미리보기에 반영됩니다. [빌드 스크립트](../package.json) · [Vite 설정](../vite.config.ts)
+빌드는 클래식 라운드 검증, 기본 게임 500단계의 최소 승강장 증명 및 기본 칸 완주 검사, TypeScript·Biome 검사, Vite 빌드 순서로 진행합니다. 결과물인 `dist/`를 `http://127.0.0.1:4173/bus-puzzle/`에서 확인할 수 있습니다. 소스를 바꾼 뒤에는 다시 빌드해야 미리보기에 반영됩니다. [빌드 스크립트](../package.json) · [Vite 설정](../vite.config.ts)
 
 ## 변경 사항에 맞는 검사
 
@@ -36,7 +36,7 @@ bun run preview --port 4173 --strictPort
 | TypeScript 타입, Biome 포맷·린트     | `bun run check`                                                                           |
 | Biome 포맷 및 자동 수정 적용         | `bun run format`                                                                          |
 | 전체 단위 테스트                     | `bun run test`                                                                            |
-| 전체 정류장 103개의 배치 및 완주     | `bun run validate:campaign`                                                               |
+| 전체 정류장 500개의 배치 및 완주     | `bun run validate:campaign`                                                               |
 | 기본 정류장의 충돌·탑승·단계별 풀이  | `bun run test tests/depot-logic.test.ts`                                                  |
 | 이어하기·되돌리기, 백업, FPS         | `bun run test tests/depot-session.test.ts tests/storage.test.ts tests/frame-rate.test.ts` |
 | 클래식 이동 규칙, 라운드 생성과 풀이 | `bun run test tests/engine.test.ts tests/content-solver.test.ts`                          |

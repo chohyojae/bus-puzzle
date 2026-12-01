@@ -23,16 +23,13 @@ export const canonicalStops: Stop[] = [
   })),
 ];
 
-const measured = stageScores.filter(Number.isFinite);
-const easiestScore = Math.min(...measured);
-const hardestScore = Math.max(...measured);
+export function displayDifficulty(score: number) {
+  return Math.max(1, Math.min(10, Math.round(score / 10)));
+}
+
 export const stops = stageOrder.map((index) => {
   const score = Number.isFinite(stageScores[index]) ? stageScores[index] : undefined;
-  let grade: number | undefined;
-  if (score !== undefined) {
-    const range = hardestScore - easiestScore;
-    grade = range === 0 ? 1 : Math.min(10, 1 + Math.floor(((score - easiestScore) * 10) / range));
-  }
+  const grade = score === undefined ? undefined : displayDifficulty(score);
   return { ...canonicalStops[index], minimumBays: stageMinimum(index), score, grade };
 });
 

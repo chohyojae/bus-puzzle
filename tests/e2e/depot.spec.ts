@@ -3,6 +3,7 @@ import { stageOrder } from '../../src/game/depot/campaign/progression';
 import { createDepot, dispatchBus, getBlockers, recommendBus, tickDepot } from '../../src/game/depot/logic';
 import { checkpoint, expandPlatform, newSession } from '../../src/game/depot/session';
 import { stops } from '../../src/game/depot/stages';
+import { newDepotClear } from '../../src/storage/depot-history';
 import { exportBackup } from '../../src/storage/import-export';
 import { createEmptySave, type SaveData } from '../../src/storage/save-schema';
 
@@ -122,6 +123,8 @@ for (const { stageId, minimum, firstMoves } of [
     expect(session.game.minimumBays).toBe(minimum);
     const openBays = page.locator('[data-bay-open="true"]');
     await openWithPausedClock(page);
+    const grade = stops[level - 1].grade;
+    await expect(page.locator('.depot-stage-info')).toHaveText(`${stops[0].name}난이도 ${stops[0].grade}/10`);
     await importDepotSave(page, { ...createEmptySave(), depotRun: checkpoint(session) });
     await expect(openBays).toHaveCount(minimum);
     await button(page, '승강장 한 칸 추가').click();
@@ -149,10 +152,13 @@ for (const { stageId, minimum, firstMoves } of [
     await expect(history.getByRole('listitem')).toHaveCount(1);
     await expect(history).toContainText(`기본 ${minimum}칸 · 사용 ${minimum + 1}칸`);
     await expect(history).toContainText('+1');
+    await expect(history.getByText(`난이도 ${grade}/10`, { exact: true })).toBeVisible();
     await button(page, `${level}단계 재도전`).click();
     await expect(openBays).toHaveCount(minimum);
     await expect(page.locator('[data-phase="parked"]')).toHaveCount(session.game.buses.length);
+    await expect(page.locator('.depot-stage-info')).toContainText(stops[level - 1].name);
     await tapBus(page, firstMoves[0]);
+    await expect(page.locator('.depot-stage-info')).toHaveText(`난이도 ${grade}/10`);
     await button(page, '일시정지').click();
     await button(page, '클리어 기록').click();
     await button(page, `${level}단계 재도전`).click();
@@ -164,13 +170,48 @@ for (const { stageId, minimum, firstMoves } of [
   });
 }
 
-async function selectGradeFor(page: Page, level: number) {
-  const select = page.getByRole('combobox', { name: '등급 선택' });
-  const option = select.getByRole('option', { name: new RegExp(`^${stops[level - 1].grade}등급 · `) });
-  const value = await option.getAttribute('value');
-  if (value === null) throw new Error(`${level}단계의 등급이 없습니다.`);
-  await select.selectOption(value);
+async function selectSectionFor(page: Page, level: number) {
+  await page.getByRole('combobox', { name: '단계 구간' }).selectOption(String(Math.floor((level - 1) / 50)));
 }
+
+test('older clears show the current difficulty when their original score was not recorded', async ({
+  page,
+}) => {
+  // This published stop measures 17.10/100, which rounds up to 2/10.
+  const level = stops.findIndex((stop) => stop.id === 'depot-satellite-9') + 1;
+  const stage = stops[level - 1];
+  const save = lastDepartureSave(level);
+  const clearedAt = '2025-01-01T00:00:00.000Z';
+  const importedAt = '2025-02-01T00:00:00.000Z';
+  save.roundProgressById[stage.id] = {
+    cleared: true,
+    clearedRevision: 1,
+    clearCount: 2,
+    firstClearedAt: clearedAt,
+    lastClearedAt: importedAt,
+  };
+  save.depotClearHistory = [
+    { ...newDepotClear(stage.id, stage.minimumBays, stage.minimumBays, 1), clearedAt: importedAt },
+  ];
+  await openWithPausedClock(page);
+  await importDepotSave(page, save);
+  await advanceGame(page, 800);
+  await button(page, '클리어 기록').click();
+  const entries = page.getByRole('dialog', { name: '클리어 기록' }).getByRole('listitem');
+  await expect(entries).toHaveCount(3);
+  await expect(entries.first().getByText('난이도 2/10', { exact: true })).toBeVisible();
+  await expect(entries.nth(1).getByText('난이도 1/10', { exact: true })).toBeVisible();
+  await expect(entries.last()).toContainText('현재 난이도 2/10');
+  await entries
+    .first()
+    .getByRole('button', { name: `${level}단계 재도전` })
+    .click();
+  const score = page.locator('.depot-stage-info');
+  await expect(score).toHaveText(`${stage.name}난이도 2/10`);
+  await button(page, '힌트').click();
+  await page.locator('[data-phase="parked"].suggested .vehicle-hit').click();
+  await expect(score).toHaveText('난이도 2/10');
+});
 
 test('clearing a stop unlocks the next ranked stop and keeps its progress', async ({ page }) => {
   await openWithPausedClock(page);
@@ -179,12 +220,14 @@ test('clearing a stop unlocks the next ranked stop and keeps its progress', asyn
   await button(page, '다음 단계').click();
   await button(page, '4단계 · 단계 선택').click();
   await expect(button(page, `4단계 ${stops[3].name}`)).toBeEnabled();
-  await expect(button(page, `4단계 ${stops[3].name}`)).toHaveAccessibleDescription(/점/);
-  await selectGradeFor(page, 5);
+  await expect(button(page, `4단계 ${stops[3].name}`)).toHaveAccessibleDescription(
+    new RegExp(`난이도 ${stops[3].grade}/10`),
+  );
+  await selectSectionFor(page, 5);
   await expect(button(page, `5단계 ${stops[4].name}`)).toBeDisabled();
-  await selectGradeFor(page, 103);
-  await expect(button(page, `103단계 ${stops[102].name}`)).toBeDisabled();
-  await selectGradeFor(page, 3);
+  await selectSectionFor(page, stops.length);
+  await expect(button(page, `${stops.length}단계 ${stops[stops.length - 1].name}`)).toBeDisabled();
+  await selectSectionFor(page, 3);
   await expect(button(page, `3단계 ${stops[2].name}`)).toHaveAccessibleDescription(/클리어/);
   await button(page, '닫기').click();
   await button(page, '힌트').click();
@@ -199,15 +242,17 @@ test('clearing a stop unlocks the next ranked stop and keeps its progress', asyn
   await expect(vehicle).toHaveAttribute('data-phase', /^(driving|boarding|leaving)$/);
 });
 
-test('the last stop opens the final grade after all its passengers board', async ({ page }) => {
+test('the last stop opens the final section after all its passengers board', async ({ page }) => {
   await openWithPausedClock(page);
-  await importDepotSave(page, lastDepartureSave(103));
+  const last = stops[stops.length - 1];
+  await importDepotSave(page, lastDepartureSave(stops.length));
   await advanceGame(page, 800);
   const result = page.getByRole('dialog', { name: '모두 탔어요!' });
-  await expect(result).toContainText(stops[102].name);
+  await expect(result).toContainText(last.name);
+  await expect(result).toContainText(`난이도 ${last.grade}/10`);
   await result.getByRole('button', { name: '단계 선택' }).click();
-  await expect(button(page, '다음 등급')).toBeDisabled();
-  await expect(button(page, `103단계 ${stops[102].name}`)).toHaveAccessibleDescription(/클리어/);
+  await expect(button(page, '다음 구간')).toBeDisabled();
+  await expect(button(page, `${stops.length}단계 ${last.name}`)).toHaveAccessibleDescription(/클리어/);
 });
 
 test('the depot opens directly, the belt moves, and a blocked bus stays in its place', async ({ page }) => {

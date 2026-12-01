@@ -1,5 +1,11 @@
-// Stable source indices match the original depot catalog. Scores use the unrounded result from
-// the four policies in scripts/measure-depot-difficulty.ts. Equal scores retain source order.
+import { expansionMinimum } from './expansion';
+import { expansionData } from './expansion-data';
+import { publishedStageOrder } from './published-order';
+import { randomSequence } from './random';
+
+export const MIN_MIXED_SCORE = 70;
+export const CHAPTER_SIZE = 50;
+// Scores use the unrounded result from four play policies and 32 seeds per policy.
 export const stageScores: number[] = [
   3.1978283898305078, // depot-lighthouse
   95.37388392857143, // depot-wave
@@ -104,13 +110,37 @@ export const stageScores: number[] = [
   90.64987486471861, // depot-islands-10
   94.72563244047619, // depot-bands-10
   92.85807291666669, // depot-satellite-10
+  ...expansionData.map(([, score]) => score),
 ];
 
-export const stageOrder: number[] = [
-  0, 99, 43, 59, 89, 9, 79, 10, 26, 92, 54, 96, 85, 84, 17, 21, 87, 97, 4, 19, 76, 62, 98, 37, 75, 57, 65, 29,
-  32, 34, 40, 73, 51, 18, 15, 50, 48, 12, 74, 36, 66, 52, 78, 14, 72, 44, 7, 69, 86, 45, 25, 67, 95, 100, 80,
-  46, 47, 22, 53, 102, 5, 35, 16, 61, 30, 70, 94, 77, 13, 41, 91, 83, 82, 11, 88, 2, 38, 6, 8, 31, 71, 49, 64,
-  68, 101, 58, 24, 56, 93, 23, 60, 55, 27, 28, 90, 1, 20, 42, 3, 63, 81, 39, 33,
+// Spread nearby scores across different chapters, then shuffle each chapter.
+// A fixed seed keeps the same stop at the same number on every device and replay.
+function mixChapters(sources: number[], scores: number[]) {
+  const choose = randomSequence(0x425578);
+  function shuffle(items: number[]) {
+    for (let end = items.length - 1; end > 0; end--) {
+      const index = choose(end + 1);
+      [items[end], items[index]] = [items[index], items[end]];
+    }
+    return items;
+  }
+  const chapters = Array.from({ length: sources.length / CHAPTER_SIZE }, () => [] as number[]);
+  sources.sort((a, b) => scores[a] - scores[b] || a - b);
+  for (let i = 0; i < sources.length; i += chapters.length) {
+    const draw = shuffle(sources.slice(i, i + chapters.length));
+    for (const [chapter, source] of draw.entries()) chapters[chapter].push(source);
+  }
+  return chapters.flatMap(shuffle);
+}
+
+const firstStages = publishedStageOrder.slice(0, CHAPTER_SIZE);
+const fixedSources = new Set(firstStages);
+export const stageOrder = [
+  ...firstStages,
+  ...mixChapters(
+    stageScores.map((_, i) => i).filter((i) => !fixedSources.has(i)),
+    stageScores,
+  ),
 ];
 
 // Minimum simultaneous bays, indexed by stable source index.
@@ -121,5 +151,5 @@ const minimumBays = [
 ];
 
 export function stageMinimum(sourceIndex: number) {
-  return minimumBays[sourceIndex];
+  return sourceIndex < minimumBays.length ? minimumBays[sourceIndex] : expansionMinimum(sourceIndex);
 }

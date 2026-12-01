@@ -7,13 +7,14 @@ const id = 'depot-lighthouse';
 
 describe('승강장 클리어 기록', () => {
   it('같은 완료 이벤트를 한 번만 저장하고 재도전 기록을 따로 남긴다', () => {
-    const first = newDepotClear(id, 4, 8);
+    const first = newDepotClear(id, 4, 8, 1);
     const second = newDepotClear(id, 4, 4);
     const once = recordDepotClear(createEmptySave(), first);
     const twice = recordDepotClear(recordDepotClear(once, first), second);
     const restored = parseBackup(exportBackup(twice));
     expect(restored.roundProgressById[id].clearCount).toBe(2);
     expect(restored.depotClearHistory?.map((entry) => entry.usedBays - entry.startingBays)).toEqual([4, 0]);
+    expect(restored.depotClearHistory?.map((entry) => entry.difficulty)).toEqual([1, undefined]);
   });
 
   it('두 기기에서 따로 깬 판을 합치고 이전 기록과 공통 기록은 한 번씩만 센다', () => {

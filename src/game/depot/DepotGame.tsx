@@ -11,6 +11,7 @@ import garage from './art/garage.webp';
 import garden from './art/garden.webp';
 import { ClearHistory } from './ClearHistory';
 import { type BoardHandle, DepotBoard } from './DepotBoard';
+import { formatDifficulty } from './format-difficulty';
 import {
   activeQueueSide,
   bayGeometry,
@@ -98,13 +99,21 @@ function Play({ storage }: { storage: SaveController }) {
   const { mutate, latest, locked } = storage;
   const active = !panel && !hidden && !locked && view.status === 'playing';
   const currentStop = stops[view.level - 1];
+  const difficulty = formatDifficulty(view.fleetVersion >= 5 ? currentStop.grade : undefined);
 
   // Keep animation positions out of React. The interface changes when a passenger or bus changes state.
   const persist = useCallback(
     (win = false) => {
       const run = checkpoint(session.current);
-      const { minimumBays, activeBays } = session.current.game;
-      const clear = win ? newDepotClear(run.stageId, minimumBays, activeBays) : undefined;
+      const { minimumBays, activeBays, fleetVersion, level } = session.current.game;
+      const clear = win
+        ? newDepotClear(
+            run.stageId,
+            minimumBays,
+            activeBays,
+            fleetVersion >= 5 ? stops[level - 1].grade : undefined,
+          )
+        : undefined;
       mutate((old) => {
         const saved = storeDepotRun(old, run);
         return clear ? recordDepotClear(saved, clear) : saved;
@@ -302,6 +311,12 @@ function Play({ storage }: { storage: SaveController }) {
         <div className="depot-cue" role="status">
           {cue && <span key={cue.message}>{cue.message}</span>}
         </div>
+        {view.layout === 'compact' && (
+          <div className="depot-stage-info">
+            {session.current.moves.length === 0 && <span>{currentStop.name}</span>}
+            <strong>{difficulty}</strong>
+          </div>
+        )}
         <div className="depot-controls">
           <button type="button" className="depot-action ivory" onClick={undo} disabled={!canUndo}>
             <Icon name="undo" />
@@ -340,7 +355,7 @@ function Play({ storage }: { storage: SaveController }) {
         <Modal title="일시정지" onClose={() => setPanel(null)}>
           <img className="depot-vignette" src={garage} alt="" />
           <p>
-            {view.level}단계 · {currentStop.name}
+            {view.level}단계 · {currentStop.name} · {difficulty}
           </p>
           <div className="depot-menu">
             <button className="ocean" type="button" onClick={() => setPanel(null)}>
@@ -410,7 +425,10 @@ function Play({ storage }: { storage: SaveController }) {
       )}
       {panel === 'restart' && (
         <Modal title="다시 시작할까요?" onClose={() => setPanel(null)}>
-          <p>{currentStop.name}의 버스와 승객이 처음 위치로 돌아가요.</p>
+          <p>
+            {currentStop.name} · {formatDifficulty(currentStop.grade)}
+          </p>
+          <p>버스와 승객이 처음 위치로 돌아가요.</p>
           <div className="depot-menu">
             <button className="ocean" type="button" onClick={() => startLevel(view.level)}>
               처음부터 시작
@@ -437,7 +455,7 @@ function Play({ storage }: { storage: SaveController }) {
       {panel === 'difficulty' && (
         <Modal title="난이도 옵션" onClose={panelBack}>
           <p>
-            {view.level}단계 · {currentStop.name}
+            {view.level}단계 · {currentStop.name} · {difficulty}
           </p>
           <p>
             승강장 기본 {view.minimumBays}칸 · 현재 {view.activeBays}칸
@@ -472,6 +490,7 @@ function Play({ storage }: { storage: SaveController }) {
       )}
       {panel === 'retry' && (
         <Modal title={`${retryLevel}단계에 재도전할까요?`} onClose={() => setPanel('history')}>
+          <p>{formatDifficulty(stops[retryLevel - 1].grade)}</p>
           <p>진행 중인 판을 종료하고 {stops[retryLevel - 1].name}을 기본 승강장 수로 시작합니다.</p>
           <div className="depot-menu">
             <button type="button" className="ocean" disabled={locked} onClick={() => startLevel(retryLevel)}>
@@ -510,7 +529,7 @@ function Play({ storage }: { storage: SaveController }) {
           </p>
           {view.status === 'won' && (
             <p>
-              기본 {view.minimumBays}칸 · 사용 {view.activeBays}칸{' '}
+              {difficulty} · 기본 {view.minimumBays}칸 · 사용 {view.activeBays}칸{' '}
               <b className="depot-history-extra">+{view.activeBays - view.minimumBays}</b>
             </p>
           )}
@@ -522,8 +541,14 @@ function Play({ storage }: { storage: SaveController }) {
             )}
             {view.status === 'won' ? (
               view.level < stops.length ? (
-                <button type="button" className="ocean" onClick={() => startLevel(view.level + 1)}>
-                  다음 단계
+                <button
+                  type="button"
+                  className="ocean"
+                  aria-label="다음 단계"
+                  aria-description={formatDifficulty(stops[view.level].grade)}
+                  onClick={() => startLevel(view.level + 1)}
+                >
+                  다음 단계 · {formatDifficulty(stops[view.level].grade)}
                 </button>
               ) : (
                 <button type="button" className="ocean" onClick={() => setPanel('stages')}>

@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import type { RoundDefinition } from '../content/round-schema';
+import { publishedStageOrder } from '../game/depot/campaign/published-order';
 import { canonicalStops, stops } from '../game/depot/stages';
 import { replay } from '../game/domain/engine';
 import { encodeState } from '../game/domain/solver';
 import { depotClearHistorySchema } from './depot-history';
 
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 const safeKey = z.string().regex(/^[a-z][a-z0-9-]{0,79}$/);
 const timestamp = z.string().datetime();
 const knownDepotStopIds = new Set(canonicalStops.map((stop) => stop.id));
@@ -165,16 +166,18 @@ export function createEmptySave(reducedMotion = false): SaveData {
   };
 }
 
-function preserveOldDepotUnlocks(save: SaveData): SaveData {
-  const progress = save.roundProgressById;
-  const unlocked = canonicalStops
-    .filter((stop, index) => {
-      if (progress[stop.id]?.cleared) return false;
-      if (index === 0) return stop.id !== stops[0].id;
-      return progress[canonicalStops[index - 1].id]?.cleared;
-    })
-    .map((stop) => stop.id);
-  return unlocked.length ? { ...save, legacyUnlockedDepotIds: unlocked } : save;
+// Both published catalogs used the same source IDs. Only the on-screen order changed.
+const originalCatalog = canonicalStops.slice(0, publishedStageOrder.length);
+const rankedCatalog = publishedStageOrder.map((index) => originalCatalog[index]);
+
+function preserveOldDepotUnlocks(save: SaveData, previousStops: typeof originalCatalog): SaveData {
+  const unlocked = new Set(save.legacyUnlockedDepotIds);
+  for (const [index, stop] of previousStops.entries()) {
+    if (save.roundProgressById[stop.id]?.cleared) continue;
+    const wasOpen = index === 0 || save.roundProgressById[previousStops[index - 1].id]?.cleared;
+    if (wasOpen && stop.id !== stops[0].id) unlocked.add(stop.id);
+  }
+  return unlocked.size ? { ...save, legacyUnlockedDepotIds: [...unlocked] } : save;
 }
 
 export function migrateSave(input: unknown): SaveData {
@@ -192,11 +195,14 @@ export function migrateSave(input: unknown): SaveData {
       version === 1
         ? { ...previous.omit({ backupReminderDismissed: true }).parse(input), backupReminderDismissed: false }
         : previous.parse(input);
-    return preserveOldDepotUnlocks({ ...parsed, saveSchemaVersion: SAVE_VERSION });
+    return preserveOldDepotUnlocks({ ...parsed, saveSchemaVersion: SAVE_VERSION }, originalCatalog);
   }
-  if (version === 3 || version === 4 || version === 5) {
+  if (version === 3 || version === 4 || version === 5 || version === 6) {
     const parsed = saveSchema.extend({ saveSchemaVersion: z.literal(version) }).parse(input);
-    return preserveOldDepotUnlocks({ ...parsed, saveSchemaVersion: SAVE_VERSION });
+    return preserveOldDepotUnlocks(
+      { ...parsed, saveSchemaVersion: SAVE_VERSION },
+      version === 6 ? rankedCatalog : originalCatalog,
+    );
   }
   return saveSchema.parse(input);
 }

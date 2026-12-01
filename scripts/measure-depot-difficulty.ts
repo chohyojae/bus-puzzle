@@ -263,7 +263,7 @@ function summarize(policy: Policy, trials: (Trial | undefined)[]) {
   };
 }
 
-function measure(level: number, baysOnly: boolean) {
+export function measureDepotDifficulty(level: number, baysOnly = false) {
   const initial = createDepot(level);
   const seatsByColor = new Map<DepotColor, number>();
   const ridersByColor = new Map<DepotColor, number>();
@@ -319,17 +319,19 @@ function measure(level: number, baysOnly: boolean) {
   };
 }
 
-const args = Bun.argv.slice(2);
-const baysOnly = args.includes('--bays-only');
-const requested = args.filter((arg) => arg !== '--bays-only');
-const levels =
-  requested.length === 1 && requested[0] === '--all'
-    ? Array.from({ length: LEVEL_COUNT }, (_, i) => i + 1)
-    : requested.map((arg) => (/^[1-9]\d*$/.test(arg) ? Number(arg) : NaN));
-if (!levels.length || levels.some((level) => !Number.isSafeInteger(level) || level > LEVEL_COUNT)) {
-  console.error(
-    `사용법: bun scripts/measure-depot-difficulty.ts <1~${LEVEL_COUNT} 단계 번호... | --all> [--bays-only]`,
-  );
-  process.exit(1);
+if (import.meta.main) {
+  const args = Bun.argv.slice(2);
+  const baysOnly = args.includes('--bays-only');
+  const requested = args.filter((arg) => arg !== '--bays-only');
+  const levels =
+    requested.length === 1 && requested[0] === '--all'
+      ? Array.from({ length: LEVEL_COUNT }, (_, i) => i + 1)
+      : requested.map((arg) => (/^[1-9]\d*$/.test(arg) ? Number(arg) : NaN));
+  if (!levels.length || levels.some((level) => !Number.isSafeInteger(level) || level > LEVEL_COUNT)) {
+    console.error(
+      `사용법: bun scripts/measure-depot-difficulty.ts <1~${LEVEL_COUNT} 단계 번호... | --all> [--bays-only]`,
+    );
+    process.exit(1);
+  }
+  for (const level of new Set(levels)) console.log(JSON.stringify(measureDepotDifficulty(level, baysOnly)));
 }
-for (const level of new Set(levels)) console.log(JSON.stringify(measure(level, baysOnly)));

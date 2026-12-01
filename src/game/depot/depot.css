@@ -560,6 +560,27 @@
   color: white;
   border-color: #90a4bf;
 }
+.depot-stage-info {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  bottom: 8.6%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1.6cqw;
+  color: #34475e;
+  font-size: 3.2cqw;
+  line-height: 1.25;
+  pointer-events: none;
+}
+.depot-stage-info strong {
+  padding: 0.7cqw 1.9cqw;
+  border: 1px solid #a2b3c5;
+  border-radius: 999px;
+  background: #edf3f8;
+  font-variant-numeric: tabular-nums;
+}
 .depot-compact .depot-load rect {
   stroke: #fff;
   stroke-width: 1px;

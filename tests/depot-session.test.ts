@@ -63,6 +63,58 @@ it('이전 캠페인 백업의 출차 기록과 이미 열린 다음 정류장�
   expect(checkpoint(restored).fleetVersion).toBe(4);
 });
 
+it('103판 버전의 76단계 백업은 재배치 후에도 노을 부두의 탑승과 당시 열린 두 정류장을 보존한다', () => {
+  const at = '2026-12-01T00:00:00.000Z';
+  const stageId = 'depot-sunset';
+  const saved = parseBackup(
+    JSON.stringify({
+      format: 'bus-puzzle-save',
+      saveSchemaVersion: 6,
+      exportedAt: at,
+      data: {
+        ...createEmptySave(),
+        saveSchemaVersion: 6,
+        legacyUnlockedDepotIds: ['depot-comb-7'],
+        roundProgressById: {
+          [stageId]: {
+            cleared: true,
+            clearCount: 1,
+            clearedRevision: 1,
+            firstClearedAt: at,
+            lastClearedAt: at,
+          },
+        },
+        depotRun: {
+          version: 1,
+          fleetVersion: 5,
+          layout: 'compact',
+          stageId,
+          elapsed: 12,
+          fasterPaceFrom: 0,
+          orderedBoardingFrom: 0,
+          steadyBeltFrom: 0,
+          moves: [
+            { id: 'bus-57', at: 0 },
+            { id: 'bus-55', at: 4 },
+            { id: 'bus-54', at: 8 },
+          ],
+        },
+      },
+    }),
+  );
+  expect(saved.legacyUnlockedDepotIds).toEqual(['depot-comb-7', 'depot-twin-4']);
+  const restored = openDepot(saved);
+  expect(stops[restored.game.level - 1].id).toBe(stageId);
+  expect(restored.game.boardedCount).toBe(6);
+  expect(restored.game.queue).toHaveLength(1584);
+  expect(restored.game.buses.filter((b) => b.bay !== null).map((b) => [b.id, b.boarded, b.bay])).toEqual([
+    ['bus-54', 4, 2],
+    ['bus-55', 2, 1],
+    ['bus-57', 0, 0],
+  ]);
+  expect(parseBackup(exportBackup(saved))).toEqual(saved);
+});
+
 it('이전 속도로 저장한 판을 이어서 플레이하고 다시 열어도 출차와 탑승 기록이 유지된다', () => {
   const session = resumeSession({
     version: 1,
@@ -98,10 +150,11 @@ it('새 배치로 시작한 뒤에도 이전 배치의 출차 기록을 다시 �
   expect(openDepot(afterLegacyPlay)).toEqual(updated);
 });
 
-it.each([1, 4, 53, 103])(
+it.each([1, 4, 51, 103, 499, 500])(
   '%i단계 출차 직후 BPZ 백업에서 같은 판을 복원하고 첫 수를 되돌린다',
   async (level) => {
     const session = newSession(level);
+    expect(session.game.level).toBe(level);
     expect(session.game.fleetVersion).toBe(5);
     const id = recommendBus(session.game);
     if (!id) throw new Error('첫 차를 찾을 수 없습니다.');

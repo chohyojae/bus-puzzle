@@ -2,15 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../app/icons';
 import { Modal } from '../../app/Modal';
 import type { SaveData } from '../../storage/save-schema';
+import { CHAPTER_SIZE } from './campaign/progression';
+import { formatDifficulty } from './format-difficulty';
 import { stops } from './stages';
 
-const pages: { start: number; end: number; grade?: number }[] = [];
-for (const [i, { grade }] of stops.entries()) {
-  const last = pages.at(-1);
-  if (last && last.grade === grade && (grade !== undefined || i - last.start < 10)) last.end = i + 1;
-  else pages.push({ start: i, end: i + 1, grade });
-}
-const scoreFormat = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 });
+const pages = Array.from({ length: Math.ceil(stops.length / CHAPTER_SIZE) }, (_, index) => ({
+  start: index * CHAPTER_SIZE,
+  end: Math.min((index + 1) * CHAPTER_SIZE, stops.length),
+}));
 
 interface StageSelectorProps {
   currentLevel: number;
@@ -29,7 +28,7 @@ export function StageSelector({
   onSelect,
   onClose,
 }: StageSelectorProps) {
-  const [page, setPage] = useState(() => pages.findIndex(({ end }) => currentLevel <= end));
+  const [page, setPage] = useState(() => Math.floor((currentLevel - 1) / CHAPTER_SIZE));
   const { start, end } = pages[page];
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -42,27 +41,26 @@ export function StageSelector({
         <div className="depot-picker-nav">
           <button
             type="button"
-            aria-label="이전 등급"
+            aria-label="이전 구간"
             disabled={page === 0}
             onClick={() => setPage(page - 1)}
           >
             <Icon name="back" size={18} />
           </button>
           <select
-            aria-label="등급 선택"
+            aria-label="단계 구간"
             value={page}
             onChange={(event) => setPage(Number(event.target.value))}
           >
             {pages.map((chapter, index) => (
               <option key={chapter.start} value={index}>
-                {chapter.grade !== undefined && `${chapter.grade}등급 · `}
                 {chapter.start + 1}~{chapter.end}단계
               </option>
             ))}
           </select>
           <button
             type="button"
-            aria-label="다음 등급"
+            aria-label="다음 구간"
             disabled={page + 1 === pages.length}
             onClick={() => setPage(page + 1)}
           >
@@ -80,8 +78,9 @@ export function StageSelector({
               cleared ||
               legacyUnlockedIds?.includes(stop.id) ||
               progress[stops[level - 2].id]?.cleared;
-            const score = stop.score === undefined ? undefined : `${scoreFormat.format(stop.score)}점`;
-            const detail = [stop.typeLabel, score, `기본 ${stop.minimumBays}칸`].filter(Boolean).join(' · ');
+            const detail = [stop.typeLabel, formatDifficulty(stop.grade), `기본 ${stop.minimumBays}칸`]
+              .filter(Boolean)
+              .join(' · ');
             const status = cleared ? '클리어' : current ? '현재 단계' : unlocked ? '열림' : '잠김';
             return (
               <button

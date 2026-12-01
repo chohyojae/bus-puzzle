@@ -9,6 +9,7 @@ export const depotClearSchema = z
     clearedAt: z.string().datetime(),
     startingBays: bayCount,
     usedBays: z.number().int().min(3).max(8),
+    difficulty: z.number().int().min(1).max(10).optional(),
   })
   .strict()
   .refine((entry) => entry.startingBays <= entry.usedBays, '승강장 수를 확인해 주세요.');
@@ -18,10 +19,15 @@ export const depotClearHistorySchema = z
   .array(depotClearSchema)
   .refine((rows) => new Set(rows.map(({ id }) => id)).size === rows.length, '중복된 클리어 기록입니다.');
 
-export function newDepotClear(stageId: string, startingBays: number, usedBays: number): DepotClear {
+export function newDepotClear(
+  stageId: string,
+  startingBays: number,
+  usedBays: number,
+  difficulty?: number,
+): DepotClear {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   const id = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  return { id, stageId, clearedAt: new Date().toISOString(), startingBays, usedBays };
+  return { id, stageId, clearedAt: new Date().toISOString(), startingBays, usedBays, difficulty };
 }
 
 export function recordDepotClear(save: SaveData, clear: DepotClear): SaveData {

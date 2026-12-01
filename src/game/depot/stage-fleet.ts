@@ -35,7 +35,11 @@ function lighthouseFleet(source: { buses: DepotBus[]; order: number[] }) {
   return { buses, order: buses.map((_, i) => i) };
 }
 
-export function buildStageFleet(source: { buses: DepotBus[]; order: number[] }, index: number) {
+export function buildStageFleet(
+  source: { buses: DepotBus[]; order: number[] },
+  index: number,
+  openingColorHelp = index === 0 ? 4 : (index * 37 + 3) % 11,
+) {
   const minimumBays = stageMinimum(index);
   const blockers = minimumBays - 1;
   const layout = buildStageLayout(index === 0 ? lighthouseFleet(source) : source, index, minimumBays);
@@ -60,7 +64,6 @@ export function buildStageFleet(source: { buses: DepotBus[]; order: number[] }, 
   }
   // Early boards reserve a few visible colors for the cars in the exit path.
   // Later boards reuse those colors on other roads, so the arrows matter as well.
-  const help = index === 0 ? 4 : (index * 37 + 3) % 11;
   const signals = otherColors.slice(0, Math.min(blockers, otherColors.length - 1));
   const plain = otherColors.slice(signals.length);
   const critical = order.slice(0, blockers);
@@ -68,7 +71,7 @@ export function buildStageFleet(source: { buses: DepotBus[]; order: number[] }, 
   const ordinary = order.filter((i) => !deep.has(i) && !critical.includes(i));
   for (const [j, i] of ordinary.entries()) {
     if (ancestors[i].size >= blockers) continue;
-    if (signals.includes(buses[i].color) && (j * 17 + index * 7) % 11 < help)
+    if (signals.includes(buses[i].color) && (j * 17 + index * 7) % 11 < openingColorHelp)
       buses[i].color = plain[j % plain.length];
   }
   // Keep every unlocked color represented even on sparse, tightly gated lots.

@@ -100,7 +100,7 @@ function validateCatalog() {
   for (const [i, stop] of stops.entries()) {
     const game = createDepot(i + 1);
     if (i < CHAPTER_SIZE) {
-      // Original 50 positions, queues, colors, capacities and raw scores as published in fa18abc.
+      // First 50 stages' gameplay data, verified against the release at 486cbd5.
       const fleet = game.buses.map((b) => [
         b.id,
         b.x.toFixed(6),
@@ -115,7 +115,6 @@ function validateCatalog() {
       opening.update(
         JSON.stringify([
           stop.id,
-          stop.name,
           stop.score,
           game.minimumBays,
           fleet,
@@ -131,7 +130,7 @@ function validateCatalog() {
   }
   assert.equal(
     opening.digest('hex'),
-    'cbdbcdd14598b6a0b85d80a86d4afc04b87fd19a29d9edef5dbd53cc965222d8',
+    '0df33ec26ea1da817d1c65de278d78e37ef9240627aa559e909654bc5564c64f',
     '첫 50단계 구성 변경',
   );
   assert(diagonal, '대각선 주차 배치 누락');

@@ -14,7 +14,7 @@ interface Wedge {
 // without stretching the vehicles. A subset of the rows has sloping rim cars.
 const wedges: Wedge[] = [
   {
-    name: '돛을 편 나룻배',
+    name: '옛 나루터',
     widths: [6, 6, 5, 4, 4, 3, 2],
     centers: [0, 0, 4, 4, 0, 0, 0],
     up: false,
@@ -28,56 +28,56 @@ const wedges: Wedge[] = [
     rim: [0, 2, 4, 6],
   },
   {
-    name: '뒤집힌 고깔',
+    name: '고깔 바위',
     widths: [7, 6, 5, 4, 3, 3, 2],
     centers: [0, 0, 0, 0, 0, 0, 0],
     up: true,
     rim: [2, 4, 6],
   },
   {
-    name: '한쪽 돛',
+    name: '작은 나루터',
     widths: [6, 6, 5, 5, 4, 3, 2, 2],
     centers: [12, 12, 0, -3, -16, -26, -40, -50],
     up: true,
     rim: [1, 3, 5, 7],
   },
   {
-    name: '깊은 물잔',
+    name: '항구 찻집',
     widths: [6, 6, 6, 5, 4, 3, 2, 2],
     centers: [0, 0, 0, 0, 0, 0, 0, 0],
     up: false,
     rim: [0, 2, 4, 6],
   },
   {
-    name: '비탈 선착장',
+    name: '비탈길 입구',
     widths: [6, 5, 5, 4, 3, 3, 2],
     centers: [-12, -5, 2, 14, 29, 44, 60],
     up: true,
     rim: [1, 3, 5],
   },
   {
-    name: '연꼬리',
+    name: '연날리기 공원',
     widths: [3, 5, 6, 5, 4, 3, 2, 1],
     centers: [0, 0, 0, 4, 8, 10, 0, -8],
     up: false,
     rim: [0, 2, 4, 6],
   },
   {
-    name: '조각 얼음',
+    name: '겨울 해변',
     widths: [7, 5, 5, 3, 3, 2, 1],
     centers: [0, 14, 14, -4, -4, -24, -40],
     up: false,
     rim: [1, 3, 5],
   },
   {
-    name: '물수리 날개',
+    name: '물수리 바위',
     widths: [4, 6, 7, 6, 5, 4, 2],
     centers: [0, 0, 0, -8, -17, -29, -36],
     up: true,
     rim: [0, 3, 5],
   },
   {
-    name: '곶을 도는 배',
+    name: '돛단배 포구',
     widths: [6, 7, 6, 5, 5, 3, 2, 1],
     centers: [6, 0, -3, -14, -18, -30, -30, -18],
     up: false,
@@ -124,11 +124,11 @@ interface Shore {
 }
 
 const shores: Shore[] = [
-  { name: '두 물길', seam: [130, 185, 245], mirror: false, reverse: false, empty: [] },
-  { name: '갈대와 모래', seam: [255, 205, 150], mirror: false, reverse: true, empty: [[0, 0]] },
+  { name: '물길 다리', seam: [130, 185, 245], mirror: false, reverse: false, empty: [] },
+  { name: '갈대밭 입구', seam: [255, 205, 150], mirror: false, reverse: true, empty: [[0, 0]] },
   { name: '굽은 방파제', seam: [145, 145, 230, 245], mirror: true, reverse: false, empty: [[7, 0]] },
   {
-    name: '엇갈린 물빛',
+    name: '물빛 언덕',
     seam: [240, 170, 165, 228],
     mirror: false,
     reverse: true,
@@ -137,9 +137,9 @@ const shores: Shore[] = [
       [6, 0],
     ],
   },
-  { name: '두 갈래 조류', seam: [125, 210, 265, 185], mirror: true, reverse: true, empty: [[4, 1]] },
+  { name: '물길 삼거리', seam: [125, 210, 265, 185], mirror: true, reverse: true, empty: [[4, 1]] },
   {
-    name: '썰물의 경계',
+    name: '썰물 바닷길',
     seam: [280, 245, 205, 140],
     mirror: false,
     reverse: false,
@@ -158,9 +158,9 @@ const shores: Shore[] = [
       [7, 0],
     ],
   },
-  { name: '포개진 물결', seam: [140, 240, 235, 140, 180], mirror: false, reverse: true, empty: [[3, 1]] },
+  { name: '물결 해변', seam: [140, 240, 235, 140, 180], mirror: false, reverse: true, empty: [[3, 1]] },
   {
-    name: '갈라진 빙하',
+    name: '바위 해변',
     seam: [252, 145, 120, 210, 265],
     mirror: true,
     reverse: true,
@@ -170,7 +170,7 @@ const shores: Shore[] = [
     ],
   },
   {
-    name: '만조의 수문',
+    name: '밀물 수문',
     seam: [170, 255, 150, 225, 135],
     mirror: false,
     reverse: false,

@@ -5,67 +5,12 @@ import { randomSequence } from './random';
 import { type CampaignDesign, type CampaignKind, campaignTypes, type Stall } from './types';
 
 const kinds = Object.keys(campaignTypes) as CampaignKind[];
-const districts = [
-  '노을',
-  '물안개',
-  '갈매기',
-  '청솔',
-  '하늬',
-  '솔바람',
-  '동백',
-  '은모래',
-  '물결',
-  '금빛',
-  '고래',
-  '큰솔',
-  '해송',
-  '자갈',
-  '샛별',
-  '등불',
-  '반달',
-  '구름',
-  '버들',
-  '모래톱',
-  '물총새',
-  '가람',
-  '물빛',
-  '산호',
-  '쪽빛',
-  '조약돌',
-  '흰여울',
-  '별빛',
-  '너울',
-  '금모래',
-  '대숲',
-  '푸른섬',
-  '여름',
-  '바닷새',
-  '먼바다',
-  '달빛',
-  '해오름',
-  '비취',
-  '서리',
-  '오동',
-];
-const terminals: Record<CampaignKind, string> = {
-  pinwheel: '네거리',
-  wedge: '갑문',
-  comb: '계류장',
-  branch: '갈림목',
-  fan: '전망대',
-  twin: '쌍나루',
-  ring: '방파제',
-  islands: '군도',
-  bands: '해안길',
-  satellite: '광장',
-};
-
 const seats = [16, 24, 32, 48] as const;
 const firstSource = 103;
 
 // A lower value lets other cars keep the same colors as the buses blocking the first exit.
 export function expansionOpeningColorHelp(source: number) {
-  return expansionData[source - firstSource]?.[2];
+  return expansionData[source - firstSource]?.[3];
 }
 const yard = roads.compact;
 
@@ -118,13 +63,12 @@ function layOut(originals: CampaignDesign[], offset: number, attempt: number): S
 }
 
 export function buildExpansion(originals: CampaignDesign[]) {
-  return expansionData.map(([layoutSeed], offset): CampaignDesign => {
+  return expansionData.map(([layoutSeed, , name], offset): CampaignDesign => {
     const chapter = Math.floor(offset / kinds.length);
     const kind = kinds[offset % kinds.length];
-    const district = districts[chapter];
     let stalls: Stall[] | undefined;
     return {
-      name: `${district} ${terminals[kind]}`,
+      name,
       kind,
       variant: 11 + chapter,
       get stalls() {

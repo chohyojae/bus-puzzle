@@ -1,11 +1,14 @@
 import { z } from 'zod';
 import type { RoundDefinition } from '../content/round-schema';
+import { canonicalStops, stops } from '../game/depot/stages';
 import { replay } from '../game/domain/engine';
 import { encodeState } from '../game/domain/solver';
+import { depotClearHistorySchema } from './depot-history';
 
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 const safeKey = z.string().regex(/^[a-z][a-z0-9-]{0,79}$/);
 const timestamp = z.string().datetime();
+const knownDepotStopIds = new Set(canonicalStops.map((stop) => stop.id));
 const pose = z
   .object({
     row: z.number().int().min(0).max(11),
@@ -87,13 +90,21 @@ const depotRunSchema = z
   .object({
     version: z.literal(1),
     layout: z.enum(['compact', 'promenade']).optional(),
-    fleetVersion: z.literal([1, 2, 3, 4]).optional(),
+    fleetVersion: z.literal([1, 2, 3, 4, 5]).optional(),
     stageId: safeKey,
     elapsed: z.number().finite().nonnegative().max(315_360_000),
     fasterPaceFrom: z.number().finite().nonnegative().optional(),
     orderedBoardingFrom: z.number().finite().nonnegative().optional(),
     steadyBeltFrom: z.number().finite().nonnegative().optional(),
     moves: z.array(z.object({ id: safeKey, at: z.number().finite().nonnegative() }).strict()).max(64),
+    bayExpansions: z
+      .array(
+        z
+          .object({ afterMoves: z.number().int().min(0).max(64), at: z.number().finite().nonnegative() })
+          .strict(),
+      )
+      .max(4)
+      .optional(),
   })
   .strict()
   .refine((run) => {
@@ -107,13 +118,34 @@ const depotRunSchema = z
         (move, index) => move.at <= run.elapsed && (index === 0 || move.at >= run.moves[index - 1].at),
       )
     );
-  }, '출차 기록의 시간이 맞지 않습니다.');
+  }, '출차 기록의 시간이 맞지 않습니다.')
+  .refine((run) => {
+    const expansions = run.bayExpansions ?? [];
+    if (!expansions.length) return true;
+    if (run.layout !== 'compact' || run.fleetVersion !== 5) return false;
+    const stop = stops.find((candidate) => candidate.id === run.stageId);
+    if (!stop || stop.minimumBays + expansions.length > 8) return false;
+    return expansions.every(({ afterMoves, at }, i) => {
+      const previous = expansions[i - 1];
+      return (
+        afterMoves <= run.moves.length &&
+        (run.moves[afterMoves - 1]?.at ?? 0) <= at &&
+        at <= (run.moves[afterMoves]?.at ?? run.elapsed) &&
+        (!previous || (previous.afterMoves <= afterMoves && previous.at <= at))
+      );
+    });
+  }, '승강장 추가 기록의 순서가 맞지 않습니다.');
 export type DepotRun = z.infer<typeof depotRunSchema>;
 export const saveSchema = z
   .object({
     saveSchemaVersion: z.literal(SAVE_VERSION),
     settings: settingsSchema,
     roundProgressById: z.record(safeKey, progressSchema),
+    depotClearHistory: depotClearHistorySchema.optional(),
+    legacyUnlockedDepotIds: z
+      .array(safeKey.refine((id) => knownDepotStopIds.has(id)))
+      .max(canonicalStops.length)
+      .optional(),
     activeRun: activeRunSchema.nullable(),
     depotRun: depotRunSchema.nullish(),
     promenadeRun: depotRunSchema.nullish(),
@@ -133,6 +165,18 @@ export function createEmptySave(reducedMotion = false): SaveData {
   };
 }
 
+function preserveOldDepotUnlocks(save: SaveData): SaveData {
+  const progress = save.roundProgressById;
+  const unlocked = canonicalStops
+    .filter((stop, index) => {
+      if (progress[stop.id]?.cleared) return false;
+      if (index === 0) return stop.id !== stops[0].id;
+      return progress[canonicalStops[index - 1].id]?.cleared;
+    })
+    .map((stop) => stop.id);
+  return unlocked.length ? { ...save, legacyUnlockedDepotIds: unlocked } : save;
+}
+
 export function migrateSave(input: unknown): SaveData {
   if (!input || typeof input !== 'object' || !('saveSchemaVersion' in input))
     throw new Error('저장 데이터 형식을 확인할 수 없습니다.');
@@ -148,11 +192,11 @@ export function migrateSave(input: unknown): SaveData {
       version === 1
         ? { ...previous.omit({ backupReminderDismissed: true }).parse(input), backupReminderDismissed: false }
         : previous.parse(input);
-    return { ...parsed, saveSchemaVersion: SAVE_VERSION };
+    return preserveOldDepotUnlocks({ ...parsed, saveSchemaVersion: SAVE_VERSION });
   }
-  if (version === 3 || version === 4) {
+  if (version === 3 || version === 4 || version === 5) {
     const parsed = saveSchema.extend({ saveSchemaVersion: z.literal(version) }).parse(input);
-    return { ...parsed, saveSchemaVersion: SAVE_VERSION };
+    return preserveOldDepotUnlocks({ ...parsed, saveSchemaVersion: SAVE_VERSION });
   }
   return saveSchema.parse(input);
 }

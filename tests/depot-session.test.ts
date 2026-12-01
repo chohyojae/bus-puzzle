@@ -1,5 +1,6 @@
 import { zstdCompressSync } from 'node:zlib';
 import { expect, it } from 'vitest';
+import { stageOrder } from '../src/game/depot/campaign/progression';
 import {
   createDepot,
   dispatchBus,
@@ -18,8 +19,49 @@ import {
   storeDepotRun,
   undoDispatch,
 } from '../src/game/depot/session';
+import { stops } from '../src/game/depot/stages';
 import { exportBackup, parseBackup, readBackupFile } from '../src/storage/import-export';
 import { createEmptySave, migrateSave, saveSchema } from '../src/storage/save-schema';
+
+it('이전 캠페인 백업의 출차 기록과 이미 열린 다음 정류장을 ID로 보존한다', () => {
+  const stageId = 'depot-pinwheel-4';
+  const level = stops.findIndex((stop) => stop.id === stageId) + 1;
+  expect(level).toBeGreaterThan(0);
+  const before = createDepot(level, 'compact', 'left-first', 4);
+  const id = recommendBus(before);
+  if (!id) throw new Error('구형 캠페인 첫 차를 찾을 수 없습니다.');
+  const dispatched = dispatchBus(before, id);
+  expect(dispatched.reason).toBeUndefined();
+  const saved = migrateSave({
+    ...createEmptySave(),
+    saveSchemaVersion: 5,
+    roundProgressById: {
+      [stageId]: {
+        cleared: true,
+        clearCount: 1,
+        clearedRevision: 1,
+        firstClearedAt: '2026-11-21T00:00:00Z',
+        lastClearedAt: '2026-11-21T00:00:00Z',
+      },
+    },
+    depotRun: {
+      version: 1,
+      fleetVersion: 4,
+      stageId,
+      layout: 'compact',
+      elapsed: 0.5,
+      moves: [{ id, at: 0 }],
+      steadyBeltFrom: 0,
+      orderedBoardingFrom: 0,
+      fasterPaceFrom: 0,
+    },
+  });
+  expect(saved.legacyUnlockedDepotIds).toContain('depot-wedge-4');
+  const restored = openDepot(parseBackup(exportBackup(saved)));
+  expect(restored.game).toEqual(tickDepot(dispatched.state, 0.5));
+  expect(checkpoint(restored).stageId).toBe(stageId);
+  expect(checkpoint(restored).fleetVersion).toBe(4);
+});
 
 it('이전 속도로 저장한 판을 이어서 플레이하고 다시 열어도 출차와 탑승 기록이 유지된다', () => {
   const session = resumeSession({
@@ -56,27 +98,35 @@ it('새 배치로 시작한 뒤에도 이전 배치의 출차 기록을 다시 �
   expect(openDepot(afterLegacyPlay)).toEqual(updated);
 });
 
-it.each([1, 4, 53, 103])('%i단계 출차 직후 백업에서 같은 판을 복원하고 첫 수를 되돌린다', (level) => {
-  const session = newSession(level);
-  const id = recommendBus(session.game);
-  if (!id) throw new Error('첫 차를 찾을 수 없습니다.');
-  const before = session.game;
-  const dispatched = dispatchBus(before, id);
-  expect(dispatched.reason).toBeUndefined();
-  session.game = tickLiveDepot(dispatched.state, 0.56);
-  session.previous.push(before);
-  session.moves.push({ id, at: before.elapsed });
-  const saved = storeDepotRun(createEmptySave(), checkpoint(session));
-  const restored = openDepot(parseBackup(exportBackup(saved)));
-  expect(restored).toEqual(session);
-  expect(undoDispatch(restored)).toEqual(newSession(level));
-});
+it.each([1, 4, 53, 103])(
+  '%i단계 출차 직후 BPZ 백업에서 같은 판을 복원하고 첫 수를 되돌린다',
+  async (level) => {
+    const session = newSession(level);
+    expect(session.game.fleetVersion).toBe(5);
+    const id = recommendBus(session.game);
+    if (!id) throw new Error('첫 차를 찾을 수 없습니다.');
+    const before = session.game;
+    const dispatched = dispatchBus(before, id);
+    expect(dispatched.reason).toBeUndefined();
+    session.game = tickLiveDepot(dispatched.state, 0.56);
+    session.previous.push(before);
+    session.moves.push({ id, at: before.elapsed });
+    const saved = storeDepotRun(createEmptySave(), checkpoint(session));
+    const text = exportBackup(saved);
+    const backup = await readBackupFile(new File([zstdCompressSync(text)], 'depot.bpz'));
+    expect(backup).toEqual(parseBackup(text));
+    const restored = openDepot(backup);
+    expect(restored).toEqual(session);
+    expect(undoDispatch(restored)).toEqual(newSession(level));
+  },
+);
 
-it.each([1, 2, 3] as const)(
-  '이전 차량 구성 v%i의 출차 기록을 복원하고 빈 판부터 대각선 배치를 쓴다',
+it.each([1, 2, 3, 4] as const)(
+  '이전 차량 구성 v%i의 출차 기록을 복원하고 빈 판부터 v5로 전환한다',
   (version) => {
-    const session = newSession(2);
-    const earlier = createDepot(2, 'compact', 'left-first', version);
+    const level = stageOrder.indexOf(1) + 1;
+    const session = newSession(level);
+    const earlier = createDepot(level, 'compact', 'left-first', version);
     const first = dispatchBus(earlier, 'bus-1');
     expect(first.reason).toBeUndefined();
     session.game = tickLiveDepot(first.state, 1.37);
@@ -85,16 +135,15 @@ it.each([1, 2, 3] as const)(
     const run = checkpoint(session);
     const data = migrateSave({
       ...createEmptySave(),
-      saveSchemaVersion: version === 3 ? 5 : 4,
+      saveSchemaVersion: version >= 3 ? 5 : 4,
       depotRun: run,
     });
-    expect(earlier.buses.every((bus) => bus.angle % 90 === 0)).toBe(true);
+    expect(earlier.buses.every((bus) => bus.angle % 90 === 0)).toBe(version <= 3);
     expect(openDepot(data)).toEqual(session);
     expect(resumeSession(checkpoint(openDepot(data)))).toEqual(session);
 
-    const unplayed = newSession(2);
-    expect(unplayed.game.fleetVersion).toBe(4);
-    expect(unplayed.game.buses.some((bus) => bus.angle % 90 !== 0)).toBe(true);
+    const unplayed = newSession(level);
+    expect(unplayed.game.fleetVersion).toBe(5);
     expect(openDepot({ ...data, depotRun: { ...run, moves: [] } })).toEqual(unplayed);
     expect(undoDispatch(session)).toEqual(unplayed);
     unplayed.game = tickLiveDepot(unplayed.game, 1.37);
@@ -103,7 +152,7 @@ it.each([1, 2, 3] as const)(
 );
 
 it('진행 중인 구형 차량 판은 탑승 인원을 보존하고 이후부터 왼쪽 줄을 먼저 비운다', () => {
-  const before = createDepot(1, 'compact', 'alternating', 1, false);
+  const before = createDepot(stageOrder.indexOf(0) + 1, 'compact', 'alternating', 1, false);
   const elapsed = 1.6;
   const old = tickDepot(dispatchBus(before, 'bus-1').state, elapsed, { previousBoarding: true });
   const restored = resumeSession({
@@ -128,7 +177,7 @@ it('진행 중인 구형 차량 판은 탑승 인원을 보존하고 이후부�
 });
 
 it('v3 백업의 가속 구간을 복원하고 되돌린 시점부터 일정한 속도로 순환한다', async () => {
-  const initial = createDepot(1, 'compact', 'left-first', 2, false);
+  const initial = createDepot(stageOrder.indexOf(0) + 1, 'compact', 'left-first', 2, false);
   const firstMove = { id: 'bus-1', at: 0 };
   const secondMove = { id: 'bus-3', at: 1.554 };
   const elapsed = 1.773;
@@ -162,7 +211,11 @@ it('v3 백업의 가속 구간을 복원하고 되돌린 시점부터 일정한 
   });
   const imported = await readBackupFile(new File([zstdCompressSync(content)], 'old.bpz'));
   expect(await readBackupFile(new File([content], 'old.json'))).toEqual(imported);
-  expect(imported).toEqual({ ...data, saveSchemaVersion: createEmptySave().saveSchemaVersion });
+  const { legacyUnlockedDepotIds, ...migrated } = imported;
+  expect(migrated).toEqual({ ...data, saveSchemaVersion: createEmptySave().saveSchemaVersion });
+  expect(legacyUnlockedDepotIds ?? []).toEqual(
+    stops[0].id === 'depot-lighthouse' ? [] : ['depot-lighthouse'],
+  );
   const resumed = openDepot(imported);
   expect(resumed.game).toEqual(startSteadyBelt(old));
   expect(checkpoint(resumed).steadyBeltFrom).toBe(elapsed);
@@ -178,5 +231,5 @@ it('v3 백업의 가속 구간을 복원하고 되돌린 시점부터 일정한 
   undone.game = tickLiveDepot(undone.game, 0.36);
   expect(undone.game.beltTime - beforeSecond.beltTime).toBeCloseTo(0.36, 8);
   expect(resumeSession(checkpoint(undone))).toEqual(undone);
-  expect(undoDispatch(undone)).toEqual(newSession());
+  expect(undoDispatch(undone)).toEqual(newSession(stageOrder.indexOf(0) + 1));
 });

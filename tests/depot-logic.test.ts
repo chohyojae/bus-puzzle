@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { stageMinimum, stageOrder } from '../src/game/depot/campaign/progression';
 import {
   activeQueueSide,
   BELT_LANES,
@@ -19,7 +20,6 @@ import {
   tickDepot,
   tickLiveDepot,
 } from '../src/game/depot/logic';
-
 import { resumeSession } from '../src/game/depot/session';
 
 function parkingFootprint(bus: DepotBus) {
@@ -44,9 +44,19 @@ function footprintsOverlap(a: ReturnType<typeof parkingFootprint>, b: ReturnType
   });
 }
 
+function legacyDepot(
+  sourceLevel = 1,
+  layout: Parameters<typeof createDepot>[1] = 'compact',
+  queueMode: Parameters<typeof createDepot>[2] = 'left-first',
+  fleetVersion: Parameters<typeof createDepot>[3] = 4,
+  steadyBelt = true,
+) {
+  return createDepot(stageOrder.indexOf(sourceLevel - 1) + 1, layout, queueMode, fleetVersion, steadyBelt);
+}
+
 describe('순환 정류장', () => {
   it('차량의 실제 폭과 방향으로 길을 판정하고 앞차가 빠져나간 뒤 길이 열린다', () => {
-    const start = createDepot();
+    const start = legacyDepot();
     expect(dispatchBus(start, 'bus-17')).toMatchObject({
       reason: 'blocked',
       blockerId: 'bus-1',
@@ -61,7 +71,7 @@ describe('순환 정류장', () => {
     expect(pose.y).toBeLessThanOrEqual(bus.y);
     const arrived = tickDepot(moving, 0.37);
     expect(getBlockers(arrived, 'bus-17')).toEqual([]);
-    const bay = bayGeometry('compact');
+    const bay = bayGeometry('compact', arrived.fleetVersion);
     expect(busPose(arrived, arrived.buses[0])).toEqual({ x: bay.xs[0], y: bay.y, angle: bay.angle });
     expect(start.buses[2].phase).toBe('parked');
   });
@@ -69,7 +79,7 @@ describe('순환 정류장', () => {
   it.each([60, 90, 120])(
     '%iFPS에서 차가 들어와 승객을 태우고 떠나는 동안에도 순환 속도는 일정하다',
     (fps) => {
-      const start = createDepot(1, 'compact', 'left-first', 1);
+      const start = legacyDepot(1, 'compact', 'left-first', 1);
       const straight = tickLiveDepot(start, 0.25);
       const firstPose = passengerPose(start, start.passengers[0]);
       const nextPose = passengerPose(straight, straight.passengers[0]);
@@ -97,7 +107,7 @@ describe('순환 정류장', () => {
   );
 
   it('출차 속도를 유지하면서 같은 차에는 한 명씩 간격을 두고 탄다', () => {
-    const initial = createDepot(1, 'compact', 'left-first', 1);
+    const initial = legacyDepot(1, 'compact', 'left-first', 1);
     expect(tickLiveDepot(initial, 300).beltTime).toBe(300);
     const dispatched = dispatchBus(initial, 'bus-1').state;
     const normal = tickDepot(dispatched, 0.2);
@@ -131,7 +141,7 @@ describe('순환 정류장', () => {
     expect(fastExit.beltTime - state.beltTime).toBeCloseTo(0.1 / 2.5);
 
     // A bay with no matching riders does not speed up an otherwise idle belt.
-    const wrongColor = dispatchBus(createDepot(3), 'bus-2').state;
+    const wrongColor = dispatchBus(legacyDepot(3), 'bus-2').state;
     const waiting = tickLiveDepot(wrongColor, 10);
     expect(waiting.buses[1].phase).toBe('boarding');
     expect(waiting.beltTime).toBeCloseTo(10);
@@ -139,7 +149,7 @@ describe('순환 정류장', () => {
   });
 
   it('구버전 판에서 속도가 바뀌어도 걷던 사람과 합류 중인 승객이 이어서 움직인다', () => {
-    const dispatched = dispatchBus(createDepot(1, 'promenade', 'alternating', 1, false), 'bus-1').state;
+    const dispatched = dispatchBus(legacyDepot(1, 'promenade', 'alternating', 1, false), 'bus-1').state;
     const oldWalk = tickDepot(dispatched, 4.2, { legacy: true });
     const rider = oldWalk.passengers.find((p) => p.busId === 'bus-1');
     if (!rider) throw Error('문까지 걷는 승객이 필요합니다.');
@@ -175,7 +185,7 @@ describe('순환 정류장', () => {
 
   it('기존 산책로 판의 72행 배치와 승객 색 순서가 유지된다', () => {
     for (let level = 1; level <= ORIGINAL_LEVEL_COUNT; level++) {
-      const state = createDepot(level, 'promenade');
+      const state = legacyDepot(level, 'promenade');
       expect(state.passengers).toHaveLength(288);
       const poses = state.passengers.map((p) => passengerPose(state, p));
       for (let i = 0; i < poses.length; i++) {
@@ -189,7 +199,7 @@ describe('순환 정류장', () => {
         }
       }
     }
-    const first = createDepot(1, 'promenade');
+    const first = legacyDepot(1, 'promenade');
     for (const color of ['coral', 'yellow', 'blue']) {
       const riders = first.passengers.filter((person) => person.color === color).length;
       const capacities = first.buses
@@ -200,9 +210,9 @@ describe('순환 정류장', () => {
     }
   });
 
-  it('새 정류장은 네 명씩 42행만 순환하고, 대기객이 그 네 배 이상이다', () => {
+  it('v4 정류장은 네 명씩 42행만 순환하고, 대기객이 그 네 배 이상이다', () => {
     for (let level = 1; level <= ORIGINAL_LEVEL_COUNT; level++) {
-      const state = createDepot(level);
+      const state = legacyDepot(level);
       expect(state.layout).toBe('compact');
       expect(state.passengers).toHaveLength(168);
       expect(state.queue.length).toBeGreaterThanOrEqual(4 * state.passengers.length);
@@ -245,7 +255,7 @@ describe('순환 정류장', () => {
   });
 
   it('이전 3색 첫 단계에서 줄에 선 승객은 루프에 들어온 뒤에만 탑승한다', () => {
-    const first = createDepot(1, 'compact', 'left-first', 2);
+    const first = legacyDepot(1, 'compact', 'left-first', 2);
     expect(first.totalPassengers).toBe(1784);
     expect(new Set(first.passengers.map((p) => p.color))).toEqual(new Set(['blue', 'yellow']));
     expect(queuePoses(first).some((p) => p.color === 'coral')).toBe(true);
@@ -260,9 +270,9 @@ describe('순환 정류장', () => {
     expect(serviced.buses[2]).toMatchObject({ phase: 'gone', boarded: 24 });
   });
 
-  it('새 판의 48인승은 32명에서 기다리며 다음 차가 줄을 비워야 남은 16명이 올라탄다', () => {
+  it('v4 판의 48인승은 32명에서 기다리며 다음 차가 줄을 비워야 남은 16명이 올라탄다', () => {
     for (let level = 1; level <= ORIGINAL_LEVEL_COUNT; level++) {
-      const initial = createDepot(level);
+      const initial = legacyDepot(level);
       const models = new Map(initial.buses.map((b) => [b.capacity, [b.length, b.width]]));
       expect(models).toEqual(
         new Map([
@@ -297,7 +307,7 @@ describe('순환 정류장', () => {
       const served = tickDepot(yellow.state, 60);
       expect(served.buses[0]).toMatchObject({ phase: 'gone', boarded: 48, bay: null });
       expect(served.buses[2].boarded).toBe(served.buses[2].capacity);
-      const old = createDepot(level, 'compact', 'alternating', 1);
+      const old = legacyDepot(level, 'compact', 'alternating', 1);
       expect(old.fleetVersion).toBe(1);
       expect(new Set(old.buses.map((b) => b.capacity))).toEqual(new Set([16, 20, 24]));
       expect(old.totalPassengers).toBe([1156, 1140, 1148][level - 1]);
@@ -309,7 +319,7 @@ describe('순환 정류장', () => {
   });
 
   it('승객은 제자리에서 계속 순환하고 색이 맞으면 문까지 걸어가 탑승한다', () => {
-    const start = createDepot();
+    const start = legacyDepot();
     const idle = tickDepot(start, 86401);
     expect(idle.passengers).toEqual(start.passengers);
     expect(passengerPose(idle, idle.passengers[0])).not.toEqual(passengerPose(start, start.passengers[0]));
@@ -332,7 +342,7 @@ describe('순환 정류장', () => {
   });
 
   it('벨트가 꽉 차면 통로에서 기다리고, 빈자리가 오면 앞사람부터 걸어서 합류한다', () => {
-    const start = createDepot();
+    const start = legacyDepot();
     const originalLine = queuePoses(start);
     const capacity = beltCapacity(start.layout);
     expect(originalLine).toHaveLength(200);
@@ -376,7 +386,7 @@ describe('순환 정류장', () => {
     const saved = { version: 1 as const, stageId: 'depot-lighthouse', moves, elapsed: 10.27 };
     const restored = resumeSession(saved);
     expect(restored.moves).toEqual(moves);
-    let live = dispatchBus(createDepot(1, 'promenade'), 'bus-1').state;
+    let live = dispatchBus(legacyDepot(1, 'promenade'), 'bus-1').state;
     for (let frame = 0; frame < 1000; frame++) live = tickDepot(live, saved.elapsed / 1000, { legacy: true });
     expect(restored.game.entering.length).toBeGreaterThan(0);
     expect(live.entering).toEqual(restored.game.entering);
@@ -393,7 +403,7 @@ describe('순환 정류장', () => {
   });
 
   it.each([1, 3])('%i단계에서 일부 승객을 태워도 일곱 대의 남은 좌석을 채우지 못하면 패배한다', (level) => {
-    const start = createDepot(level);
+    const start = legacyDepot(level);
     let state = start;
     for (const id of [2, 4, 6, 8, 10, 12, 14].map((n) => `bus-${n}`)) state = dispatchBus(state, id).state;
     expect(dispatchBus(state, 'bus-1').reason).toBe('full');
@@ -414,12 +424,12 @@ describe('순환 정류장', () => {
     expect(waiting.every((b) => b.boarded < b.capacity)).toBe(true);
     expect(tickDepot(lost, 5)).toBe(lost);
     expect(dispatchBus(lost, 'bus-1').reason).toBe('unavailable');
-    expect(createDepot(level)).toEqual(start);
+    expect(legacyDepot(level)).toEqual(start);
   });
 
   it('화면 주사율과 저장 기록 재생 간격이 달라도 승차와 정차 상태가 일치한다', () => {
-    let live = createDepot();
-    let replay = createDepot();
+    let live = legacyDepot();
+    let replay = legacyDepot();
     for (const [id, frames] of [
       ['bus-1', 173],
       ['bus-3', 243],
@@ -443,7 +453,7 @@ describe('순환 정류장', () => {
     const second = [...first, 'mint', 'orange', 'purple'];
     const palettes = [first, second, [...second, 'indigo', 'white']];
     for (const [i, palette] of palettes.entries()) {
-      const state = createDepot(i + 1);
+      const state = legacyDepot(i + 1);
       const people = [...state.passengers.map((p) => p.color), ...state.queue];
       expect(new Set(state.buses.map((b) => b.color))).toEqual(new Set(palette));
       expect(new Set(people)).toEqual(new Set(palette));
@@ -453,7 +463,7 @@ describe('순환 정류장', () => {
   });
 
   it.each(['sky', 'gray'])('%s 차량에는 같은 색 승객만 탑승한다', (color) => {
-    let state = createDepot();
+    let state = legacyDepot();
     const bus = state.buses.find((b) => b.color === color && getBlockers(state, b.id).length === 0);
     if (!bus) throw new Error(`처음에 출차할 수 있는 ${color} 차량이 없습니다.`);
     const otherRiders = state.passengers.filter((p) => p.color !== color).map((p) => p.id);
@@ -463,7 +473,7 @@ describe('순환 정류장', () => {
   });
 
   it('가장자리 차량이 빠진 후 막혀 있던 검은 차량은 제자리에서 실제 색을 드러낸다', () => {
-    const start = createDepot(3);
+    const start = legacyDepot(3);
     const hidden = (s: typeof start, i: number) => isBlindBus(s, s.buses[i - 1]);
     expect(hidden(start, 19)).toBe(true);
     expect(hidden(start, 24)).toBe(true);
@@ -482,7 +492,7 @@ describe('순환 정류장', () => {
   });
 
   it('대각선 진행로의 차량이 모두 빠지면 지붕 방향으로 주차장을 빠져나온다', () => {
-    let state = createDepot();
+    let state = legacyDepot();
     const target = state.buses[33];
     expect(target.angle).toBe(-45);
     const blockers = ['bus-2', 'bus-3', 'bus-4', 'bus-28'];
@@ -512,13 +522,13 @@ describe('순환 정류장', () => {
   });
 
   it('직각·대각선 차량의 차체가 겹치지 않으며 승강장은 일곱 곳이다', () => {
-    const start = createDepot();
+    const start = legacyDepot();
     expect(start.buses).toHaveLength(57);
     for (let l = 1; l <= ORIGINAL_LEVEL_COUNT; l++) {
-      const buses = createDepot(l).buses;
+      const buses = legacyDepot(l).buses;
       expect(buses.some((b) => b.angle % 90 === 0)).toBe(true);
       expect(buses.some((b) => b.angle % 90 !== 0)).toBe(true);
-      expect(createDepot(l, 'compact', 'left-first', 3).buses.every((b) => b.angle % 90 === 0)).toBe(true);
+      expect(legacyDepot(l, 'compact', 'left-first', 3).buses.every((b) => b.angle % 90 === 0)).toBe(true);
       const boxes = buses.map(parkingFootprint);
       for (const [i, a] of boxes.entries()) {
         for (const b of boxes.slice(i + 1)) {
@@ -529,7 +539,11 @@ describe('순환 정류장', () => {
 
     expect(new Set(start.buses.map((bus) => bus.length))).toEqual(new Set([36, 39, 43, 47]));
     expect(start.buses.filter((bus) => getBlockers(start, bus.id).length).length).toBeGreaterThan(15);
-    expect(bayGeometry(start.layout)).toEqual({ xs: [41, 94, 147, 200, 253, 306, 359], y: 314, angle: -40 });
+    expect(bayGeometry(start.layout, start.fleetVersion)).toEqual({
+      xs: [41, 94, 147, 200, 253, 306, 359],
+      y: 314,
+      angle: -40,
+    });
     let state = start;
     for (const bus of start.buses.slice(0, 7)) state = dispatchBus(state, bus.id).state;
     expect(new Set(state.buses.filter((bus) => bus.bay !== null).map((bus) => bus.bay)).size).toBe(7);
@@ -537,9 +551,9 @@ describe('순환 정류장', () => {
   });
 
   it('예전 4행 교대 대기열은 재생 후 차량과 승객 순서를 보존하면서 왼쪽 우선으로 전환한다', () => {
-    let old = createDepot(1, 'compact', 'alternating', 1);
+    let old = legacyDepot(1, 'compact', 'alternating', 1);
     const oldQueue = old.queue;
-    const newQueue = createDepot(1, 'compact', 'left-first', 1).queue;
+    const newQueue = legacyDepot(1, 'compact', 'left-first', 1).queue;
     expect(oldQueue).toEqual(newQueue);
     const initial = queuePoses(old);
     const right = initial.find((p) => p.side === 'right');
@@ -581,7 +595,7 @@ describe('순환 정류장', () => {
 
   it('세 단계에서 두 줄의 대기 승객 전원이 누락 없이 들어오고 매 프레임 이동이 이어진다', () => {
     for (let level = 1; level <= ORIGINAL_LEVEL_COUNT; level++) {
-      let state = createDepot(level);
+      let state = legacyDepot(level);
       const firstWaitingId = state.passengers.length;
       const entered = new Set<number>();
       const originalRight = queuePoses(state).filter((p) => p.side === 'right');
@@ -637,7 +651,7 @@ describe('순환 정류장', () => {
   });
 
   it('4단계에서 앞줄 승객이 탈 수 없는 버스 일곱 대를 먼저 보내면 승강장이 막힌다', () => {
-    let game = createDepot(4);
+    let game = legacyDepot(4);
     for (const id of [33, 24, 25, 26, 34, 30, 31]) {
       const move = dispatchBus(game, `bus-${id}`);
       expect(move.reason).toBeUndefined();
@@ -649,19 +663,26 @@ describe('순환 정류장', () => {
     expect(game.status).toBe('lost');
   });
 
-  for (let level = 1; level <= ORIGINAL_LEVEL_COUNT; level++) {
-    it(`${level}단계는 힌트 순서로 모든 승객을 태우고 출발한다`, () => {
+  for (const bays of [4, 5, 6, 7]) {
+    it(`기본 승강장 ${bays}칸을 모두 사용하고 힌트 순서로 완주한다`, () => {
+      const level = stageOrder.findIndex((source) => stageMinimum(source) === bays) + 1;
+      expect(level).toBeGreaterThan(0);
       let state = createDepot(level);
-      for (let t = 0; t < 360 && state.status === 'playing'; t += 0.25) {
+      expect(state).toMatchObject({ fleetVersion: 5, minimumBays: bays, activeBays: bays });
+      let maxOccupied = 0;
+      for (let t = 0; t < 900 && state.status === 'playing'; t += 0.25) {
         const id = recommendBus(state);
         if (id) {
           const result = dispatchBus(state, id);
           expect(result.reason).toBeUndefined();
           state = result.state;
+          maxOccupied = Math.max(maxOccupied, state.buses.filter((bus) => bus.bay !== null).length);
         }
         state = tickDepot(state, 0.25);
       }
       expect(state.status).toBe('won');
+      expect(maxOccupied).toBe(bays);
+      expect(state.activeBays).toBe(bays);
       expect(state.boardedCount).toBe(state.totalPassengers);
       expect(state.passengers).toHaveLength(0);
       expect(state.buses.every((bus) => bus.phase === 'gone')).toBe(true);

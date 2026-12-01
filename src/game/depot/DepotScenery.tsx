@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import station from './art/station.webp';
-import { bayGeometry, type DepotLayout, QUEUE_PATHS } from './logic';
+import { bayGeometry, type DepotLayout, type DepotState, QUEUE_PATHS } from './logic';
 
 const ring =
   'M147 177H253A36 36 0 0 1 289 213V216A36 36 0 0 1 253 252H147A36 36 0 0 1 111 216V213A36 36 0 0 1 147 177Z';
@@ -118,8 +118,9 @@ function TrackStroke({
   );
 }
 
-function CompactScenery({ running }: { running: boolean }) {
-  const bay = bayGeometry('compact');
+type BayProps = Pick<DepotState, 'fleetVersion' | 'activeBays'>;
+function CompactScenery({ running, fleetVersion, activeBays }: BayProps & { running: boolean }) {
+  const bay = bayGeometry('compact', fleetVersion);
   return (
     <g>
       <CompactPaint />
@@ -196,7 +197,12 @@ function CompactScenery({ running }: { running: boolean }) {
       <path d="M0 347.5h400" stroke="#4e607e" strokeWidth="1" opacity=".55" />
       <path d="M0 350.2h400" stroke="#fff" strokeOpacity=".74" strokeWidth="1" />
       {bay.xs.map((x, index) => (
-        <g key={x} data-bay-index={index} transform={`translate(${x} ${bay.y}) rotate(${bay.angle})`}>
+        <g
+          key={x}
+          data-bay-index={index}
+          data-bay-open={index < activeBays}
+          transform={`translate(${x} ${bay.y}) rotate(${bay.angle})`}
+        >
           <rect x="-15.3" y="-25.6" width="30.6" height="51.2" rx="6.1" fill="#596984" fillOpacity=".3" />
           <rect
             x="-15.3"
@@ -217,11 +223,20 @@ function CompactScenery({ running }: { running: boolean }) {
             height="51.2"
             rx="6.1"
             fill="none"
-            stroke="#eef1f8"
+            stroke={index < activeBays ? '#eef1f8' : '#556681'}
             strokeWidth="1.25"
             strokeDasharray="4.4 3.4"
             strokeLinecap="round"
           />
+          {index >= activeBays && (
+            <path
+              d="M-6 -4h12M-6 0h12M-6 4h12"
+              fill="none"
+              stroke="#54627c"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          )}
         </g>
       ))}
     </g>
@@ -231,14 +246,16 @@ function CompactScenery({ running }: { running: boolean }) {
 export const DepotScenery = memo(function DepotScenery({
   running = true,
   layout = 'compact',
-}: {
+  activeBays,
+  fleetVersion,
+}: BayProps & {
   running?: boolean;
   layout?: DepotLayout;
 }) {
   if (layout === 'compact')
     return (
       <g pointerEvents="none">
-        <CompactScenery running={running} />
+        <CompactScenery running={running} fleetVersion={fleetVersion} activeBays={activeBays} />
       </g>
     );
   return (

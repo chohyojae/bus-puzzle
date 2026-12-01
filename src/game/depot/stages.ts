@@ -1,4 +1,5 @@
 import { campaign } from './campaign';
+import { stageMinimum, stageOrder, stageScores } from './campaign/progression';
 import { campaignTypes } from './campaign/types';
 
 export const originalStops = [
@@ -13,7 +14,7 @@ interface Stop {
   typeLabel?: string;
 }
 
-export const stops: Stop[] = [
+export const canonicalStops: Stop[] = [
   ...originalStops,
   ...campaign.map(({ kind, variant, name }) => ({
     id: `depot-${kind}-${variant}`,
@@ -21,6 +22,19 @@ export const stops: Stop[] = [
     typeLabel: campaignTypes[kind],
   })),
 ];
+
+const measured = stageScores.filter(Number.isFinite);
+const easiestScore = Math.min(...measured);
+const hardestScore = Math.max(...measured);
+export const stops = stageOrder.map((index) => {
+  const score = Number.isFinite(stageScores[index]) ? stageScores[index] : undefined;
+  let grade: number | undefined;
+  if (score !== undefined) {
+    const range = hardestScore - easiestScore;
+    grade = range === 0 ? 1 : Math.min(10, 1 + Math.floor(((score - easiestScore) * 10) / range));
+  }
+  return { ...canonicalStops[index], minimumBays: stageMinimum(index), score, grade };
+});
 
 export const busColors = {
   coral: { paint: '#ee634d', name: '빨간색', mark: '●' },

@@ -3,14 +3,18 @@ import { Icon } from '../../app/icons';
 import { Modal } from '../../app/Modal';
 import { SettingsScreen } from '../../app/screens/SettingsScreen';
 import { UpdateNotice } from '../../pwa/UpdateNotice';
+import { newDepotClear, recordDepotClear } from '../../storage/depot-history';
 import { type SaveController, useSave } from '../../storage/use-save';
 import { feedback } from '../render/feedback';
 import { startFrameLoop } from '../render/frame-loop';
 import garage from './art/garage.webp';
 import garden from './art/garden.webp';
+import { ClearHistory } from './ClearHistory';
 import { type BoardHandle, DepotBoard } from './DepotBoard';
 import {
   activeQueueSide,
+  bayGeometry,
+  canExpandPlatform,
   type DepotState,
   dispatchBus,
   isBlindBus,
@@ -22,6 +26,7 @@ import { StageSelector } from './StageSelector';
 import {
   checkpoint,
   type DepotSession,
+  expandPlatform,
   newSession,
   openDepot,
   previousDepotRun,
@@ -31,7 +36,7 @@ import {
 import { busColors, stops } from './stages';
 import './depot.css';
 
-type Panel = 'pause' | 'help' | 'restart' | 'stages' | 'settings' | null;
+type Panel = 'pause' | 'help' | 'restart' | 'stages' | 'settings' | 'difficulty' | 'history' | 'retry' | null;
 interface Cue {
   message: string;
   highlight?: string;
@@ -41,6 +46,8 @@ interface Cue {
 function visibleState(game: DepotState) {
   return (
     game.status +
+    game.activeBays +
+    ':' +
     game.boardedCount +
     game.buses.map((b) => (isBlindBus(game, b) ? 'masked' : b.phase)).join() +
     game.passengers.map((p) => p.id).join() +
@@ -84,6 +91,7 @@ function Play({ storage }: { storage: SaveController }) {
   const [view, setView] = useState(initial.game);
   const visible = useRef(visibleState(initial.game));
   const [panel, setPanel] = useState<Panel>(null);
+  const [retryLevel, setRetryLevel] = useState(initial.game.level);
   const [cue, setCue] = useState<Cue | null>(null);
   const [hidden, setHidden] = useState(document.hidden);
   const { settings } = storage.save;
@@ -95,24 +103,11 @@ function Play({ storage }: { storage: SaveController }) {
   const persist = useCallback(
     (win = false) => {
       const run = checkpoint(session.current);
+      const { minimumBays, activeBays } = session.current.game;
+      const clear = win ? newDepotClear(run.stageId, minimumBays, activeBays) : undefined;
       mutate((old) => {
         const saved = storeDepotRun(old, run);
-        if (!win) return saved;
-        const stamp = new Date().toISOString();
-        const oldProgress = old.roundProgressById[run.stageId];
-        return {
-          ...saved,
-          roundProgressById: {
-            ...old.roundProgressById,
-            [run.stageId]: {
-              cleared: true,
-              firstClearedAt: oldProgress?.firstClearedAt ?? stamp,
-              lastClearedAt: stamp,
-              clearCount: (oldProgress?.clearCount ?? 0) + 1,
-              clearedRevision: 1,
-            },
-          },
-        };
+        return clear ? recordDepotClear(saved, clear) : saved;
       });
     },
     [mutate],
@@ -136,7 +131,7 @@ function Play({ storage }: { storage: SaveController }) {
     if (key !== visible.current) {
       visible.current = key;
       setView(game);
-      persist(game.status === 'won');
+      persist(before.status !== 'won' && game.status === 'won');
     }
   });
   useEffect(() => {
@@ -201,6 +196,14 @@ function Play({ storage }: { storage: SaveController }) {
     setCue({ message: '마지막으로 보낸 버스가 돌아왔어요.' });
   }
 
+  function expand() {
+    if (locked) return;
+    const next = expandPlatform(session.current);
+    if (!next) return;
+    changeSession(next);
+    setCue({ message: `승강장을 ${next.game.activeBays}칸으로 늘렸어요.` });
+  }
+
   function hint() {
     if (!active) return;
     const game = session.current.game;
@@ -238,6 +241,8 @@ function Play({ storage }: { storage: SaveController }) {
   const result = !panel && view.status !== 'playing';
   const known = storage.save.roundProgressById;
   const queueSide = view.layout === 'compact' ? activeQueueSide(view) : null;
+  const maxBays = bayGeometry(view.layout, view.fleetVersion).xs.length;
+  const canExpand = canExpandPlatform(view);
 
   return (
     <main
@@ -359,6 +364,12 @@ function Play({ storage }: { storage: SaveController }) {
             <button type="button" onClick={() => setPanel('stages')}>
               단계 선택
             </button>
+            <button type="button" onClick={() => setPanel('difficulty')}>
+              난이도 옵션
+            </button>
+            <button type="button" onClick={() => setPanel('history')}>
+              클리어 기록
+            </button>
             <button type="button" onClick={() => setPanel('settings')}>
               <Icon name="settings" size={17} />
               설정
@@ -381,10 +392,14 @@ function Play({ storage }: { storage: SaveController }) {
               {view.layout === 'compact' && ' 왼쪽 줄이 먼저예요. 왼쪽 줄이 다 들어오면 오른쪽 줄 차례예요.'}
             </li>
             <li>
-              승강장은 {view.layout === 'compact' ? '일곱' : '세'} 자리예요. 순환로에 없는 색으로 자리를 다
-              채우면 더는 출차할 수 없어요.
+              현재 승강장은 {view.activeBays}칸이에요. 순환로에 없는 색으로 자리를 다 채우면 더는 출차할 수
+              없어요.
+              {view.activeBays < maxBays && ' 막히면 승강장을 한 칸씩 늘릴 수 있어요.'}
             </li>
-            <li>단계가 오르면 색이 늘어나요. 검은 물음표 버스는 앞길이 열리는 순간 원래 색이 보여요.</li>
+            <li>
+              이 판에 나오는 버스와 승객의 색을 함께 보세요. 검은 물음표 버스는 앞길이 열리는 순간 원래 색이
+              보여요.
+            </li>
           </ol>
           <div className="depot-menu">
             <button className="ocean" type="button" onClick={() => setPanel(null)}>
@@ -410,6 +425,7 @@ function Play({ storage }: { storage: SaveController }) {
         <StageSelector
           currentLevel={view.level}
           progress={known}
+          legacyUnlockedIds={storage.save.legacyUnlockedDepotIds}
           locked={locked}
           onClose={() => setPanel(null)}
           onSelect={(level) => {
@@ -417,6 +433,55 @@ function Play({ storage }: { storage: SaveController }) {
             else startLevel(level);
           }}
         />
+      )}
+      {panel === 'difficulty' && (
+        <Modal title="난이도 옵션" onClose={panelBack}>
+          <p>
+            {view.level}단계 · {currentStop.name}
+          </p>
+          <p>
+            승강장 기본 {view.minimumBays}칸 · 현재 {view.activeBays}칸
+          </p>
+          {view.fleetVersion === 5 && (
+            <p>모든 칸이 차고 탑승할 승객이 없으면 한 칸씩 추가할 수 있습니다. 최대 {maxBays}칸입니다.</p>
+          )}
+          <div className="depot-menu">
+            {view.fleetVersion === 5 && view.activeBays < maxBays && (
+              <button type="button" onClick={expand} disabled={locked || !canExpand}>
+                승강장 한 칸 추가
+              </button>
+            )}
+            <button type="button" className="ocean" onClick={panelBack}>
+              닫기
+            </button>
+          </div>
+        </Modal>
+      )}
+      {panel === 'history' && (
+        <ClearHistory
+          save={storage.save}
+          locked={locked}
+          onClose={() => setPanel(view.status === 'playing' ? 'pause' : null)}
+          onRetry={(level) => {
+            if (view.status === 'playing' && session.current.moves.length) {
+              setRetryLevel(level);
+              setPanel('retry');
+            } else startLevel(level);
+          }}
+        />
+      )}
+      {panel === 'retry' && (
+        <Modal title={`${retryLevel}단계에 재도전할까요?`} onClose={() => setPanel('history')}>
+          <p>진행 중인 판을 종료하고 {stops[retryLevel - 1].name}을 기본 승강장 수로 시작합니다.</p>
+          <div className="depot-menu">
+            <button type="button" className="ocean" disabled={locked} onClick={() => startLevel(retryLevel)}>
+              재도전
+            </button>
+            <button type="button" onClick={() => setPanel('history')}>
+              취소
+            </button>
+          </div>
+        </Modal>
       )}
       {panel === 'settings' && (
         <div className="depot-settings">
@@ -439,9 +504,22 @@ function Play({ storage }: { storage: SaveController }) {
           <p>
             {view.status === 'won'
               ? `${currentStop.name}에서 승객 ${view.totalPassengers}명을 모두 태웠어요.`
-              : '대기 중인 버스에 탈 승객이 없어요. 출차 순서를 바꿔 보세요.'}
+              : canExpand
+                ? `대기 중인 버스에 탈 승객이 없어요. 승강장을 ${view.activeBays}칸에서 ${view.activeBays + 1}칸으로 늘려 이어갈 수 있어요.`
+                : '대기 중인 버스에 탈 승객이 없어요. 출차 순서를 바꿔 보세요.'}
           </p>
+          {view.status === 'won' && (
+            <p>
+              기본 {view.minimumBays}칸 · 사용 {view.activeBays}칸{' '}
+              <b className="depot-history-extra">+{view.activeBays - view.minimumBays}</b>
+            </p>
+          )}
           <div className="depot-menu">
+            {canExpand && (
+              <button type="button" className="ocean" disabled={locked} onClick={expand}>
+                승강장 한 칸 추가
+              </button>
+            )}
             {view.status === 'won' ? (
               view.level < stops.length ? (
                 <button type="button" className="ocean" onClick={() => startLevel(view.level + 1)}>
@@ -453,8 +531,18 @@ function Play({ storage }: { storage: SaveController }) {
                 </button>
               )
             ) : (
-              <button type="button" className="ocean" disabled={!canUndo} onClick={undo}>
+              <button
+                type="button"
+                className={canExpand ? undefined : 'ocean'}
+                disabled={!canUndo}
+                onClick={undo}
+              >
                 한 수 되돌리기
+              </button>
+            )}
+            {view.status === 'won' && (
+              <button type="button" onClick={() => setPanel('history')}>
+                클리어 기록
               </button>
             )}
             <button type="button" onClick={() => startLevel(view.level)}>

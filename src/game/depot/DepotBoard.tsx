@@ -9,6 +9,7 @@ import {
 } from './DepotPieces';
 import { DepotScenery } from './DepotScenery';
 import {
+  activeQueueSide,
   busPose,
   type DepotColor,
   type DepotPose,
@@ -79,6 +80,9 @@ export const DepotBoard = memo(function DepotBoard({
           `translate(${pose.x.toFixed(2)} ${pose.y.toFixed(2)}) rotate(${(pose.angle - 90).toFixed(1)})`,
         );
     }
+    // React moves the last left-hand riders to the loop when it commits the new queue.
+    // Until then, painting the right-hand riders would animate both lines at once.
+    if (game.queueMode === 'left-first' && activeQueueSide(state) !== activeQueueSide(game)) return;
     function placePerson(id: number, pose: DepotPose, bob: number) {
       const facing = Math.sin((pose.angle * Math.PI) / 180) < -0.1 ? -1 : 1;
       people.current
@@ -131,7 +135,14 @@ export const DepotBoard = memo(function DepotBoard({
   });
 
   return (
-    <svg ref={root} className="depot-board" viewBox="0 0 400 760" aria-label="해안 정류장" role="application">
+    <svg
+      ref={root}
+      className="depot-board"
+      viewBox="0 0 400 760"
+      aria-label="해안 정류장"
+      aria-description={`사용 가능한 승강장 ${state.activeBays}칸`}
+      role="application"
+    >
       <DepotPiecePaint compact={compact} />
       <defs>
         {Object.entries(busColors).map(([key, color]) => (
@@ -140,7 +151,12 @@ export const DepotBoard = memo(function DepotBoard({
           </g>
         ))}
       </defs>
-      <DepotScenery running={running && !reduced} layout={state.layout} />
+      <DepotScenery
+        running={running && !reduced}
+        layout={state.layout}
+        activeBays={state.activeBays}
+        fleetVersion={state.fleetVersion}
+      />
       {state.buses
         .filter((bus) => bus.phase !== 'gone')
         .map((bus) => {

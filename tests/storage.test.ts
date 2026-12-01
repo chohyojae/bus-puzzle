@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { constants, gzipSync, zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 import { openDB } from 'idb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { stops } from '../src/game/depot/stages';
 import { replay } from '../src/game/domain/engine';
 import {
   createBackupBlob,
@@ -143,7 +144,11 @@ describe('backup and compatibility', () => {
     void _;
     const v1 = { ...rest, saveSchemaVersion: 1 };
     const before = JSON.stringify(v1);
-    expect(migrateSave(v1)).toEqual(data);
+    const { legacyUnlockedDepotIds, ...migrated } = migrateSave(v1);
+    expect(migrated).toEqual(data);
+    expect(legacyUnlockedDepotIds ?? []).toEqual(
+      stops[0].id === 'depot-lighthouse' ? [] : ['depot-lighthouse'],
+    );
     expect(JSON.stringify(v1)).toBe(before);
     expect(() => migrateSave({ ...v1, settings: {} })).toThrow();
     expect(() => migrateSave({ ...data, saveSchemaVersion: 999 })).toThrow('새로운');

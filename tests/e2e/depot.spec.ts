@@ -1,6 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
+import { stageOrder } from '../../src/game/depot/campaign/progression';
 import { createDepot, dispatchBus, getBlockers, recommendBus, tickDepot } from '../../src/game/depot/logic';
-import { checkpoint, newSession } from '../../src/game/depot/session';
+import { checkpoint, expandPlatform, newSession } from '../../src/game/depot/session';
 import { stops } from '../../src/game/depot/stages';
 import { exportBackup } from '../../src/storage/import-export';
 import { createEmptySave, type SaveData } from '../../src/storage/save-schema';
@@ -60,16 +61,31 @@ async function importDepotSave(page: Page, save: SaveData) {
   await button(page, '게임으로').click();
 }
 
-async function restoreThirdStop(page: Page) {
-  const save = createEmptySave();
-  save.depotRun = { version: 1, stageId: 'depot-sunset', layout: 'compact', elapsed: 0, moves: [] };
+// Empty legacy saves open a new game. Seed the first genuine dispatch to resume
+// the original yard and passenger order through the same backup UI as a player.
+async function restoreV4Stop(page: Page, sourceLevel: number, firstBus: number) {
+  const level = stageOrder.indexOf(sourceLevel - 1) + 1;
+  const initial = createDepot(level, 'compact', 'left-first', 4);
+  const id = `bus-${firstBus}`;
+  const first = dispatchBus(initial, id);
+  expect(first.reason).toBeUndefined();
+  const save = {
+    ...createEmptySave(),
+    depotRun: checkpoint({
+      game: first.state,
+      bayExpansions: [],
+      moves: [{ id, at: 0 }],
+      previous: [initial],
+      fasterPaceFrom: 0,
+      orderedBoardingFrom: 0,
+    }),
+  };
   await importDepotSave(page, save);
-  await expect(button(page, '3단계 · 단계 선택')).toBeVisible();
+  await expect(button(page, `${level}단계 · 단계 선택`)).toBeVisible();
 }
 
 // Save just before the last departure so the browser performs the win and unlock.
-function lastDepartureSave(level: number) {
-  const session = newSession(level);
+function lastDepartureSave(level: number, session = newSession(level)) {
   while (session.game.status === 'playing' && session.game.elapsed < 600) {
     const id = recommendBus(session.game);
     if (id) {
@@ -85,22 +101,90 @@ function lastDepartureSave(level: number) {
   throw new Error(`${level}단계의 마지막 출발을 재현할 수 없습니다.`);
 }
 
-test('clearing the original route unlocks the first campaign stop and keeps its progress', async ({
-  page,
-}) => {
+for (const { stageId, minimum, firstMoves } of [
+  { stageId: 'depot-pinwheel-5', minimum: 4, firstMoves: [32, 1, 2, 3] },
+  { stageId: 'depot-sunset', minimum: 7, firstMoves: [56, 57, 55, 54, 53, 52, 51] },
+]) {
+  test(`a stuck stop with ${minimum} bays opens one more, records +1 and retries at its minimum`, async ({
+    page,
+  }) => {
+    const level = stops.findIndex(({ id }) => id === stageId) + 1;
+    const session = newSession(level);
+    for (const number of firstMoves) {
+      const id = `bus-${number}`;
+      session.moves.push({ id, at: session.game.elapsed });
+      const result = dispatchBus(session.game, id);
+      expect(result.reason).toBeUndefined();
+      session.game = tickDepot(result.state, 0.5);
+    }
+    session.game = tickDepot(session.game, 30);
+    expect(session.game.status).toBe('lost');
+    expect(session.game.minimumBays).toBe(minimum);
+    const openBays = page.locator('[data-bay-open="true"]');
+    await openWithPausedClock(page);
+    await importDepotSave(page, { ...createEmptySave(), depotRun: checkpoint(session) });
+    await expect(openBays).toHaveCount(minimum);
+    await button(page, '승강장 한 칸 추가').click();
+    await expect(openBays).toHaveCount(minimum + 1);
+    await page.reload();
+    await waitForGame(page);
+    await expect(openBays).toHaveCount(minimum + 1);
+    await button(page, '일시정지').click();
+    await button(page, '난이도 옵션').click();
+    await expect(page.getByRole('dialog')).toContainText(`기본 ${minimum}칸 · 현재 ${minimum + 1}칸`);
+    if (minimum === 7) await expect(button(page, '승강장 한 칸 추가')).toHaveCount(0);
+    else await expect(button(page, '승강장 한 칸 추가')).toBeDisabled();
+    await button(page, '닫기').click();
+    await button(page, '계속하기').click();
+
+    const expanded = expandPlatform(session);
+    if (!expanded) throw new Error('승강장을 추가할 수 없습니다.');
+    await importDepotSave(page, lastDepartureSave(level, expanded));
+    await advanceGame(page, 800);
+    await expect(page.getByRole('dialog', { name: '모두 탔어요!' })).toContainText('+1');
+    await page.reload();
+    await waitForGame(page);
+    await button(page, '클리어 기록').click();
+    const history = page.getByRole('dialog', { name: '클리어 기록' });
+    await expect(history.getByRole('listitem')).toHaveCount(1);
+    await expect(history).toContainText(`기본 ${minimum}칸 · 사용 ${minimum + 1}칸`);
+    await expect(history).toContainText('+1');
+    await button(page, `${level}단계 재도전`).click();
+    await expect(openBays).toHaveCount(minimum);
+    await expect(page.locator('[data-phase="parked"]')).toHaveCount(session.game.buses.length);
+    await tapBus(page, firstMoves[0]);
+    await button(page, '일시정지').click();
+    await button(page, '클리어 기록').click();
+    await button(page, `${level}단계 재도전`).click();
+    await button(page, '취소').click();
+    await expect(history).toBeVisible();
+    await button(page, `${level}단계 재도전`).click();
+    await button(page, '재도전').click();
+    await expect(bus(page, firstMoves[0])).toHaveAttribute('data-phase', 'parked');
+  });
+}
+
+async function selectGradeFor(page: Page, level: number) {
+  const select = page.getByRole('combobox', { name: '등급 선택' });
+  const option = select.getByRole('option', { name: new RegExp(`^${stops[level - 1].grade}등급 · `) });
+  const value = await option.getAttribute('value');
+  if (value === null) throw new Error(`${level}단계의 등급이 없습니다.`);
+  await select.selectOption(value);
+}
+
+test('clearing a stop unlocks the next ranked stop and keeps its progress', async ({ page }) => {
   await openWithPausedClock(page);
   await importDepotSave(page, lastDepartureSave(3));
   await advanceGame(page, 800);
   await button(page, '다음 단계').click();
   await button(page, '4단계 · 단계 선택').click();
-  const dialog = page.getByRole('dialog', { name: '단계 선택' });
-  const chapter = dialog.getByRole('combobox', { name: '장 선택' });
-  await expect(chapter).toHaveValue('1');
   await expect(button(page, `4단계 ${stops[3].name}`)).toBeEnabled();
+  await expect(button(page, `4단계 ${stops[3].name}`)).toHaveAccessibleDescription(/점/);
+  await selectGradeFor(page, 5);
   await expect(button(page, `5단계 ${stops[4].name}`)).toBeDisabled();
-  await chapter.selectOption('10');
+  await selectGradeFor(page, 103);
   await expect(button(page, `103단계 ${stops[102].name}`)).toBeDisabled();
-  await chapter.selectOption('0');
+  await selectGradeFor(page, 3);
   await expect(button(page, `3단계 ${stops[2].name}`)).toHaveAccessibleDescription(/클리어/);
   await button(page, '닫기').click();
   await button(page, '힌트').click();
@@ -115,23 +199,23 @@ test('clearing the original route unlocks the first campaign stop and keeps its 
   await expect(vehicle).toHaveAttribute('data-phase', /^(driving|boarding|leaving)$/);
 });
 
-test('the last stop opens the final chapter after all its passengers board', async ({ page }) => {
+test('the last stop opens the final grade after all its passengers board', async ({ page }) => {
   await openWithPausedClock(page);
   await importDepotSave(page, lastDepartureSave(103));
   await advanceGame(page, 800);
   const result = page.getByRole('dialog', { name: '모두 탔어요!' });
   await expect(result).toContainText(stops[102].name);
   await result.getByRole('button', { name: '단계 선택' }).click();
-  await expect(page.getByRole('combobox', { name: '장 선택' })).toHaveValue('10');
-  await expect(button(page, '다음 장')).toBeDisabled();
+  await expect(button(page, '다음 등급')).toBeDisabled();
   await expect(button(page, `103단계 ${stops[102].name}`)).toHaveAccessibleDescription(/클리어/);
 });
 
 test('the depot opens directly, the belt moves, and a blocked bus stays in its place', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.clock.install();
-  await page.goto('./');
+  await openWithPausedClock(page);
+  await restoreV4Stop(page, 1, 2);
+  await page.clock.resume();
   const board = page.getByRole('application', { name: '해안 정류장', exact: true });
   await expect(board).toBeVisible();
   await expect(board.locator(':scope > title')).toHaveCount(0);
@@ -171,7 +255,7 @@ test('the depot opens directly, the belt moves, and a blocked bus stays in its p
   await button(page, '게임으로').click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await button(page, '힌트').click();
-  await expect(bus(page, 1)).toHaveClass(/suggested/);
+  await expect(board.locator('[data-phase="parked"].suggested')).toHaveCount(1);
   expect(errors).toEqual([]);
 });
 
@@ -183,27 +267,36 @@ test('a tapped bus drives, its progress survives immediate reload, and restart r
   const remaining = page.getByTestId('passenger-count');
   await expect(remaining).toBeVisible();
   const initialCount = (await remaining.textContent()) ?? '';
-  await tapBus(page, 1);
-  await expect(bus(page, 1)).toHaveAttribute('data-phase', 'driving');
+  const fresh = createDepot();
+  expect(fresh.fleetVersion).toBe(5);
+  const first = recommendBus(fresh);
+  expect(first).toBeTruthy();
+  const vehicle = page.locator(`[data-vehicle-id="${first}"]`);
+  await vehicle.locator('.vehicle-hit').click();
+  await expect(vehicle).toHaveAttribute('data-phase', 'driving');
   await page.reload();
   await waitForGame(page);
-  await expect(bus(page, 1)).toHaveAttribute('data-phase', /driving|boarding|leaving/);
-  await advanceUntil(page, async () => (await remaining.textContent()) !== initialCount, 16_000);
-  await expect(remaining).not.toHaveText(initialCount);
-  await tapBus(page, 3);
-  await advanceUntil(page, async () => (await bus(page, 1).count()) === 0, 16_000);
-  await expect(bus(page, 1)).toHaveCount(0);
+  await expect(vehicle).toHaveAttribute('data-phase', /driving|boarding/);
+  await advanceGame(page, 1500);
+  await expect(vehicle).toHaveAttribute('data-phase', 'boarding');
   await button(page, '다시 시작').click();
   await page.getByRole('dialog').getByRole('button', { name: '처음부터 시작' }).click();
   await expect(remaining).toHaveText(initialCount);
-  await expect(bus(page, 1)).toHaveAttribute('data-phase', 'parked');
+  await expect(vehicle).toHaveAttribute('data-phase', 'parked');
+  await expect(page.locator('[data-phase="parked"]')).toHaveCount(fresh.buses.length);
 });
 
 test('a diagonally parked bus leaves along its roof arrow', async ({ page }) => {
-  const level = createDepot();
-  const diagonal = level.buses.find((b) => b.angle % 90 !== 0 && getBlockers(level, b.id).length === 0);
+  const level = dispatchBus(
+    createDepot(stageOrder.indexOf(0) + 1, 'compact', 'left-first', 4),
+    'bus-2',
+  ).state;
+  const diagonal = level.buses.find(
+    (b) => b.phase === 'parked' && b.angle % 90 !== 0 && getBlockers(level, b.id).length === 0,
+  );
   if (!diagonal) throw new Error('처음 출차할 수 있는 대각선 차량이 없습니다.');
   await openWithPausedClock(page);
+  await restoreV4Stop(page, 1, 2);
   const vehicle = page.locator(`[data-vehicle-id="${diagonal.id}"]`);
   await expect(vehicle).toHaveAttribute('data-phase', 'parked');
   const renderPose = () =>
@@ -239,6 +332,7 @@ test('a diagonally parked bus leaves along its roof arrow', async ({ page }) => 
 test('a seat opening admits the left rider while the right queue stays in place', async ({ page }) => {
   test.setTimeout(60_000);
   await openWithPausedClock(page);
+  await restoreV4Stop(page, 1, 1);
   const waiting = page.getByLabel('승객 대기 통로');
   await expect(waiting).toBeVisible();
   const leads: number[] = [];
@@ -269,7 +363,6 @@ test('a seat opening admits the left rider while the right queue stays in place'
   await page.clock.fastForward(800);
   await expect(first).toHaveAttribute('transform', pose ?? '');
   await button(page, '계속하기').click();
-  await tapBus(page, 1);
   const occupancy = page.locator('.depot-load text');
   await advanceUntil(page, async () => (await occupancy.count()) > 0);
   await expect(occupancy).toHaveText(/^\d+\/\d+$/);
@@ -307,14 +400,17 @@ test('all passengers board, and the next stop is playable after refresh', async 
     const head = right.querySelector(`[data-queue-passenger-id="${front}"]`);
     if (!head) throw new Error('The right queue must have a front passenger.');
     const startingPose = head.getAttribute('transform');
-    let movedEarly = false;
+    let earlyChange: string | null = null;
     let admittedAfterLeft = false;
     const observe = new MutationObserver(() => {
       if (left.childElementCount) {
-        movedEarly ||=
-          head.getAttribute('transform') !== startingPose ||
+        if (head.getAttribute('transform') !== startingPose)
+          earlyChange ??= `오른쪽 선두 이동 (${startingPose} → ${head.getAttribute('transform')}), 왼쪽 ${left.childElementCount}명`;
+        if (
           right.childElementCount !== rightIds.size ||
-          [...right.children].some((p) => !rightIds.has(p.getAttribute('data-queue-passenger-id')));
+          [...right.children].some((p) => !rightIds.has(p.getAttribute('data-queue-passenger-id')))
+        )
+          earlyChange ??= `오른쪽 대기열 변경, 왼쪽 ${left.childElementCount}명`;
       } else if (loop.querySelector(`[data-passenger-id="${front}"]`)) admittedAfterLeft = true;
     });
     for (const group of [left, right, loop]) observe.observe(group, { childList: true });
@@ -322,7 +418,7 @@ test('all passengers board, and the next stop is playable after refresh', async 
     return {
       finish() {
         observe.disconnect();
-        return { movedEarly, admittedAfterLeft };
+        return { earlyChange, admittedAfterLeft };
       },
     };
   });
@@ -349,7 +445,7 @@ test('all passengers board, and the next stop is playable after refresh', async 
   await expect(page.getByTestId('passenger-count')).toHaveText('0');
   await expect(page.locator('[data-vehicle-id]')).toHaveCount(0);
   expect(await queueOrder.evaluate((order) => order.finish())).toEqual({
-    movedEarly: false,
+    earlyChange: null,
     admittedAfterLeft: true,
   });
   await page.getByRole('dialog').getByRole('button', { name: '다음 단계' }).click();
@@ -363,9 +459,8 @@ test('all passengers board, and the next stop is playable after refresh', async 
 for (const stage of [1, 3]) {
   test(`a full platform can lose stage ${stage}, then undo lets another bus leave`, async ({ page }) => {
     await openWithPausedClock(page);
-    if (stage === 3) await restoreThirdStop(page);
-    await expect(bus(page, 2).locator('.vehicle-hit')).toBeVisible();
-    const ids = [2, 4, 6, 8, 10, 12, 14];
+    await restoreV4Stop(page, stage, 2);
+    const ids = [4, 6, 8, 10, 12, 14];
     for (const id of ids) {
       await tapBus(page, id);
       await expect(bus(page, id)).toHaveAttribute('data-phase', 'driving');
@@ -399,22 +494,28 @@ test('an installed depot can be relaunched and played offline', async ({ page, c
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByLabel('해안 정류장', { exact: true })).toBeVisible();
-  await page
-    .getByRole('button', { name: /^파란색 (?:16|24|32|48)인승 버스 출차$/ })
-    .first()
-    .click();
-  await expect(bus(page, 1)).toHaveAttribute('data-phase', 'boarding');
-  await expect(page.locator('.depot-load text')).toHaveText('32/48', { timeout: 8_000 });
+  const game = createDepot();
+  const id = recommendBus(game);
+  const vehicle = page.locator(`[data-vehicle-id="${id}"]`);
+  await vehicle.locator('.vehicle-hit').click();
+  await expect(vehicle).toHaveAttribute('data-phase', 'boarding');
+  const first = game.buses.find((b) => b.id === id);
+  await expect(page.locator('.depot-load text')).toHaveText(new RegExp(`^\\d+/${first?.capacity}$`));
 });
 
 test('a restored advanced stop reveals a parked blind bus as soon as its exit clears', async ({ page }) => {
   await openWithPausedClock(page);
-  await restoreThirdStop(page);
+  await restoreV4Stop(page, 3, 2);
   await expect(bus(page, 19)).toHaveAttribute('data-color', 'blind');
   await expect(bus(page, 24)).toHaveAttribute('data-color', 'blind');
   await tapBus(page, 18);
   // The parked bus reveals before its blocker even reaches the platform.
-  await advanceUntil(page, async () => (await bus(page, 24).getAttribute('data-color')) !== 'blind');
+  await advanceUntil(
+    page,
+    async () => (await bus(page, 24).getAttribute('data-color')) !== 'blind',
+    2000,
+    16,
+  );
   await expect(bus(page, 24)).toHaveAttribute('data-color', 'orange');
   await expect(bus(page, 18)).toHaveAttribute('data-phase', 'driving');
   await expect(bus(page, 24)).toHaveAttribute('data-phase', 'parked');

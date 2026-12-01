@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { required } from '../required';
+import { mergeDepotHistory } from './depot-history';
 import { migrateSave, SAVE_VERSION, type SaveData } from './save-schema';
 
 export const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
@@ -181,6 +182,11 @@ export function mergeSaves(
           clearedRevision: Math.max(existing.clearedRevision, record.clearedRevision),
         }
       : structuredClone(record);
+  }
+  mergeDepotHistory(merged, current, incoming);
+  if (incoming.legacyUnlockedDepotIds?.length) {
+    const unlocked = new Set([...(merged.legacyUnlockedDepotIds ?? []), ...incoming.legacyUnlockedDepotIds]);
+    merged.legacyUnlockedDepotIds = [...unlocked];
   }
   if (options.settings) merged.settings = structuredClone(incoming.settings);
   if (options.activeRun) {

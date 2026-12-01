@@ -1,12 +1,14 @@
 import { campaign } from './campaign';
 import { planParking } from './campaign/parking';
+import { stageMinimum, stageOrder } from './campaign/progression';
 import { currentShapes, hitsOnExit, laneExit, roads } from './parking-geometry';
+import { buildStageFleet } from './stage-fleet';
 import type { busColors } from './stages';
 
 export type DepotColor = keyof typeof busColors;
 export type DepotLayout = 'compact' | 'promenade';
-export const CURRENT_FLEET_VERSION = 4;
-export type DepotFleetVersion = 1 | 2 | 3 | typeof CURRENT_FLEET_VERSION;
+export const CURRENT_FLEET_VERSION = 5;
+export type DepotFleetVersion = 1 | 2 | 3 | 4 | typeof CURRENT_FLEET_VERSION;
 export type DepotQueueMode = 'left-first' | 'alternating';
 export type BusPhase = 'parked' | 'driving' | 'boarding' | 'leaving' | 'gone';
 export type Point = { x: number; y: number };
@@ -49,6 +51,8 @@ export interface DepotState {
   layout: DepotLayout;
   queueMode: DepotQueueMode;
   fleetVersion: DepotFleetVersion;
+  minimumBays: number;
+  activeBays: number;
   level: number;
   status: 'playing' | 'won' | 'lost';
   buses: DepotBus[];
@@ -71,7 +75,9 @@ const bays = {
   compact: { xs: [41, 94, 147, 200, 253, 306, 359] as readonly number[], y: 314, angle: -40 },
   promenade: { xs: BAY_X as readonly number[], y: BAY_Y, angle: 0 },
 };
-export function bayGeometry(layout: DepotLayout) {
+const expandableBays = { ...bays.compact, xs: [32, 80, 128, 176, 224, 272, 320, 368] as readonly number[] };
+export function bayGeometry(layout: DepotLayout, fleetVersion: DepotFleetVersion = CURRENT_FLEET_VERSION) {
+  if (layout === 'compact' && fleetVersion === 5) return expandableBays;
   return bays[layout];
 }
 const WALK_DURATION = 0.54;
@@ -379,12 +385,29 @@ function campaignFleet(index: number) {
   return fleet;
 }
 
-function compactFleet(index: number, version: DepotFleetVersion) {
+function legacyFleet(index: number, version: 1 | 2 | 3 | 4) {
   return index < ORIGINAL_LEVEL_COUNT ? compactRounds[version][index] : campaignFleet(index);
 }
 
-function serviceOrder(index: number, layout: DepotLayout, version: DepotFleetVersion) {
-  return layout === 'compact' ? compactFleet(index, version).order : levels[index].order;
+const stageFleets = new Map<number, ReturnType<typeof buildStageFleet>>();
+
+function stageFleet(index: number) {
+  const cached = stageFleets.get(index);
+  if (cached) return cached;
+  const fleet = buildStageFleet(legacyFleet(index, 4), index);
+  stageFleets.set(index, fleet);
+  return fleet;
+}
+
+function compactFleet(
+  index: number,
+  version: DepotFleetVersion,
+): {
+  buses: DepotBus[];
+  order: number[];
+  queue?: DepotColor[];
+} {
+  return version === 5 ? stageFleet(index) : legacyFleet(index, version);
 }
 
 type PassengerGroup = [color: DepotColor, seats: number];
@@ -477,33 +500,38 @@ export function createDepot(
   fleetVersion: DepotFleetVersion = CURRENT_FLEET_VERSION,
   steadyBelt = true,
 ): DepotState {
-  const count = layout === 'compact' ? LEVEL_COUNT : ORIGINAL_LEVEL_COUNT;
-  const index = Number.isInteger(level) && level >= 1 && level <= count ? level - 1 : 0;
+  let displayIndex = Number.isInteger(level) && level >= 1 && level <= LEVEL_COUNT ? level - 1 : 0;
+  if (layout === 'promenade' && stageOrder[displayIndex] >= ORIGINAL_LEVEL_COUNT)
+    displayIndex = stageOrder.indexOf(0);
+  const index = stageOrder[displayIndex];
   const definition = levels[index];
-  const buses =
-    layout === 'compact'
-      ? compactFleet(index, fleetVersion).buses.map((bus) => ({ ...bus, route: [] }))
-      : definition.buses.map<DepotBus>(([color, x, y, angle, capacity], idx) => ({
-          id: `bus-${idx + 1}`,
-          color,
-          blind: definition.blind === true,
-          x,
-          y,
-          angle,
-          capacity,
-          length: capacity === 40 ? 77 : 67,
-          width: 32,
-          boarded: 0,
-          phase: 'parked',
-          bay: null,
-          route: [],
-          traveled: 0,
-        }));
+  // The campaign was introduced with fleet v4. Its original rides keep that version on replay.
   const version =
-    index >= ORIGINAL_LEVEL_COUNT ? CURRENT_FLEET_VERSION : layout === 'compact' ? fleetVersion : 1;
-  const order = serviceOrder(index, layout, version);
-  const queue =
-    index >= ORIGINAL_LEVEL_COUNT
+    layout === 'promenade' ? 1 : index >= ORIGINAL_LEVEL_COUNT && fleetVersion < 4 ? 4 : fleetVersion;
+  const minimumBays = version === 5 ? stageMinimum(index) : bayGeometry(layout, version).xs.length;
+  const fleet = layout === 'compact' ? compactFleet(index, version) : undefined;
+  const buses = fleet
+    ? fleet.buses.map((bus) => ({ ...bus, route: [] }))
+    : definition.buses.map<DepotBus>(([color, x, y, angle, capacity], idx) => ({
+        id: `bus-${idx + 1}`,
+        color,
+        blind: definition.blind === true,
+        x,
+        y,
+        angle,
+        capacity,
+        length: capacity === 40 ? 77 : 67,
+        width: 32,
+        boarded: 0,
+        phase: 'parked',
+        bay: null,
+        route: [],
+        traveled: 0,
+      }));
+  const order = fleet?.order ?? definition.order;
+  const queue = fleet?.queue
+    ? [...fleet.queue]
+    : index >= ORIGINAL_LEVEL_COUNT
       ? campaignPassengers(buses, order, campaign[index - ORIGINAL_LEVEL_COUNT].variant)
       : passengerSequence(buses, order, version, index);
   const totalPassengers = queue.length;
@@ -512,7 +540,9 @@ export function createDepot(
     layout,
     queueMode: layout === 'compact' ? queueMode : 'alternating',
     fleetVersion: version,
-    level: index + 1,
+    minimumBays,
+    activeBays: minimumBays,
+    level: displayIndex + 1,
     status: 'playing',
     elapsed: 0,
     beltTime: 0,
@@ -744,7 +774,7 @@ export function passengerPose(state: DepotState, p: DepotPassenger): DepotPose {
       laneOf(state.layout, p.carrier),
     );
   const bus = state.buses.find((b) => b.id === p.busId);
-  const bay = bayGeometry(state.layout);
+  const bay = bayGeometry(state.layout, state.fleetVersion);
   const target = { x: bay.xs[bus?.bay ?? 0] + (state.layout === 'compact' ? 7 : 14), y: bay.y - 9 };
   const fraction = Math.min(1, p.walking / WALK_DURATION);
   let from = p.from;
@@ -783,7 +813,18 @@ export function getBlockers(state: DepotState, id: string): string[] {
 }
 
 function freeBay(state: DepotState) {
-  return bayGeometry(state.layout).xs.findIndex((_, i) => !state.buses.some((bus) => bus.bay === i));
+  return bayGeometry(state.layout, state.fleetVersion).xs.findIndex(
+    (_, i) => i < state.activeBays && !state.buses.some((bus) => bus.bay === i),
+  );
+}
+
+export function canExpandPlatform(state: DepotState): boolean {
+  return (
+    state.fleetVersion === 5 &&
+    state.status === 'lost' &&
+    state.activeBays < bayGeometry(state.layout, state.fleetVersion).xs.length &&
+    freeBay(state) < 0
+  );
 }
 
 function roundedRoute(points: Point[]): Waypoint[] {
@@ -826,9 +867,10 @@ function roundedRoute(points: Point[]): Waypoint[] {
   return path;
 }
 
-function routeToBay(layout: DepotLayout, bus: DepotBus, bay: number) {
+function routeToBay(state: DepotState, bus: DepotBus, bay: number) {
+  const { layout } = state;
   const ROAD = roads[layout];
-  const station = bayGeometry(layout);
+  const station = bayGeometry(layout, state.fleetVersion);
   const exit = laneExit(layout, bus);
   const points: Point[] = [bus, exit];
   if (exit.side === 'bottom') {
@@ -845,7 +887,7 @@ function routeToBay(layout: DepotLayout, bus: DepotBus, bay: number) {
 export function busPose(state: DepotState, bus: DepotBus): DepotPose {
   if (bus.phase === 'parked') return { x: bus.x, y: bus.y, angle: bus.angle };
   if (bus.phase === 'boarding') {
-    const { xs, y, angle } = bayGeometry(state.layout);
+    const { xs, y, angle } = bayGeometry(state.layout, state.fleetVersion);
     return { x: xs[bus.bay ?? 0], y, angle };
   }
   const path = bus.route;
@@ -863,9 +905,18 @@ export function busPose(state: DepotState, bus: DepotBus): DepotPose {
 
 export function recommendBus(state: DepotState): string | undefined {
   if (state.status !== 'playing' || freeBay(state) < 0) return;
+  const index = stageOrder[state.level - 1];
+  const order =
+    state.layout === 'compact' ? compactFleet(index, state.fleetVersion).order : levels[index].order;
+  if (state.fleetVersion === 5) {
+    const first = order.find((i) => state.buses[i].phase === 'parked');
+    if (first === undefined) return;
+    const bus = state.buses[first];
+    return getBlockers(state, bus.id).length === 0 ? bus.id : undefined;
+  }
   const waiting = state.passengers.filter((p) => p.busId === null).map((p) => p.color);
   waiting.push(...state.queue.slice(0, beltCapacity(state.layout) - waiting.length));
-  const available = serviceOrder(state.level - 1, state.layout, state.fleetVersion)
+  const available = order
     .map((i) => state.buses[i])
     .filter((bus) => bus.phase === 'parked' && getBlockers(state, bus.id).length === 0);
   if (state.fleetVersion >= 2 && state.buses.every((bus) => bus.phase === 'parked')) return available[0]?.id;
@@ -898,7 +949,7 @@ export function dispatchBus(state: DepotState, id: string): DispatchResult {
     ...bus,
     bay,
     phase: 'driving',
-    route: routeToBay(state.layout, bus, bay),
+    route: routeToBay(state, bus, bay),
     traveled: 0,
   };
   return { state: { ...state, buses: state.buses.map((b) => (b.id === id ? updated : b)) } };
@@ -908,9 +959,10 @@ function crosses(before: number, after: number, distance: number) {
   return after >= before ? before < distance && distance <= after : before < distance || distance <= after;
 }
 
-function departedRoute(layout: DepotLayout, bay: number) {
+function departedRoute(state: DepotState, bay: number) {
+  const { layout } = state;
   if (layout === 'compact') {
-    const x = bays.compact.xs[bay];
+    const x = bayGeometry(layout, state.fleetVersion).xs[bay];
     return roundedRoute([
       { x, y: bays.compact.y },
       { x: x - 30, y: 278 },
@@ -924,7 +976,7 @@ function departedRoute(layout: DepotLayout, bay: number) {
   ]);
 }
 
-function canAdvance(state: DepotState) {
+export function canAdvance(state: DepotState) {
   const { buses, passengers, queue } = state;
   if (
     state.entering.length ||
@@ -1093,7 +1145,7 @@ function step(
         const boarded = bus.boarded + 1;
         buses[i] =
           boarded === bus.capacity && bus.bay !== null
-            ? { ...bus, boarded, phase: 'leaving', route: departedRoute(state.layout, bus.bay), traveled: 0 }
+            ? { ...bus, boarded, phase: 'leaving', route: departedRoute(state, bus.bay), traveled: 0 }
             : { ...bus, boarded };
         boardedCount++;
       }

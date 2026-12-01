@@ -206,7 +206,9 @@ test('an introductory stop shows a sprout from its first move through clear hist
   await importDepotSave(page, recordDepotClear(saved, old));
   await advanceGame(page, 800);
   const result = page.getByRole('dialog', { name: '모두 탔어요!' });
-  await expect(result.getByRole('img', { name: '난이도 입문' })).toHaveText('난이도 🌱');
+  const clearSummary = result.getByRole('paragraph').getByRole('img', { name: '난이도 입문' });
+  await expect(clearSummary).toHaveText('난이도 🌱');
+  await expect(result.getByRole('button', { name: '다음 단계' })).toHaveAccessibleDescription('난이도 입문');
   await page.reload();
   await waitForGame(page);
   await button(page, '클리어 기록').click();

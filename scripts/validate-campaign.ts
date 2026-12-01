@@ -75,7 +75,7 @@ function validateCatalog() {
     if (i > 0 && i < CHAPTER_SIZE)
       assert(score >= stageScores[stageOrder[i - 1]], `${i + 1}단계의 난이도가 이전 단계보다 낮음`);
     assert.equal(stop.score, score, `${stop.name} 표시 점수 불일치`);
-    assert.equal(stop.grade, Math.round(score / 10), `${stop.name} 표시 난이도 불일치`);
+    assert.equal(stop.grade, score < 10 ? 0 : Math.round(score / 10), `${stop.name} 표시 난이도 불일치`);
   }
   for (let from = CHAPTER_SIZE; from < LEVEL_COUNT; from += CHAPTER_SIZE) {
     const scores = stageOrder.slice(from, from + CHAPTER_SIZE).map((index) => stageScores[index]);

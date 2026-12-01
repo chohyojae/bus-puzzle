@@ -102,9 +102,14 @@ function lastDepartureSave(level: number, session = newSession(level)) {
   throw new Error(`${level}단계의 마지막 출발을 재현할 수 없습니다.`);
 }
 
-for (const { stageId, minimum, firstMoves } of [
-  { stageId: 'depot-pinwheel-5', minimum: 4, firstMoves: [32, 1, 2, 3] },
-  { stageId: 'depot-sunset', minimum: 7, firstMoves: [56, 57, 55, 54, 53, 52, 51] },
+for (const { stageId, minimum, firstMoves, difficulty } of [
+  { stageId: 'depot-pinwheel-5', minimum: 4, firstMoves: [32, 1, 2, 3], difficulty: '난이도 🌱' },
+  {
+    stageId: 'depot-sunset',
+    minimum: 7,
+    firstMoves: [56, 57, 55, 54, 53, 52, 51],
+    difficulty: '난이도 9/10',
+  },
 ]) {
   test(`a stuck stop with ${minimum} bays opens one more, records +1 and retries at its minimum`, async ({
     page,
@@ -123,7 +128,6 @@ for (const { stageId, minimum, firstMoves } of [
     expect(session.game.minimumBays).toBe(minimum);
     const openBays = page.locator('[data-bay-open="true"]');
     await openWithPausedClock(page);
-    const grade = stops[level - 1].grade;
     await importDepotSave(page, { ...createEmptySave(), depotRun: checkpoint(session) });
     await expect(openBays).toHaveCount(minimum);
     await button(page, '승강장 한 칸 추가').click();
@@ -151,13 +155,13 @@ for (const { stageId, minimum, firstMoves } of [
     await expect(history.getByRole('listitem')).toHaveCount(1);
     await expect(history).toContainText(`기본 ${minimum}칸 · 사용 ${minimum + 1}칸`);
     await expect(history).toContainText('+1');
-    await expect(history.getByText(`난이도 ${grade}/10`, { exact: true })).toBeVisible();
+    await expect(history.getByText(difficulty, { exact: true })).toBeVisible();
     await button(page, `${level}단계 재도전`).click();
     await expect(openBays).toHaveCount(minimum);
     await expect(page.locator('[data-phase="parked"]')).toHaveCount(session.game.buses.length);
     await expect(page.locator('.depot-stage-info')).toContainText(stops[level - 1].name);
     await tapBus(page, firstMoves[0]);
-    await expect(page.locator('.depot-stage-info')).toHaveText(`난이도 ${grade}/10`);
+    await expect(page.locator('.depot-stage-info')).toHaveText(difficulty);
     await button(page, '일시정지').click();
     await button(page, '클리어 기록').click();
     await button(page, `${level}단계 재도전`).click();
@@ -180,9 +184,15 @@ test('an introductory stop shows a sprout from its first move through clear hist
   await expect(info).toHaveText(`${first.name}난이도 🌱`);
   await expect(info.getByRole('img', { name: '난이도 입문' })).toHaveText('난이도 🌱');
   await button(page, '1단계 · 단계 선택').click();
-  const stageButton = button(page, `1단계 ${first.name}`);
-  await expect(stageButton).toHaveAccessibleDescription(/난이도 입문/);
-  await expect(stageButton).toContainText('난이도 🌱');
+  // The first three scores are 3.20, 8.33 and 9.12. Stage four is the first above 10, at 10.77.
+  for (const level of [1, 2, 3]) {
+    const intro = button(page, `${level}단계 ${stops[level - 1].name}`);
+    await expect(intro).toHaveAccessibleDescription(/난이도 입문/);
+    await expect(intro).toContainText('난이도 🌱');
+  }
+  const numbered = button(page, `4단계 ${stops[3].name}`);
+  await expect(numbered).toHaveAccessibleDescription(/난이도 1\/10/);
+  await expect(numbered).toContainText('난이도 1/10');
   await button(page, '닫기').click();
   await button(page, '힌트').click();
   await page.locator('[data-phase="parked"].suggested .vehicle-hit').click();
